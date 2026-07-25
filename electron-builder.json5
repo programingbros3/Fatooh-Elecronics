@@ -1,0 +1,20 @@
+/**
+ * @see https://www.electron.build/configuration/configuration
+ */
+{
+  appId: 'com.electronicsshop.app',
+  productName: 'محل الإلكترونيات',
+  directories: {
+    buildResources: 'resources'
+  },
+  files: ['out/**/*', 'package.json'],
+  asarUnpack: ['**/*.node'],
+  win: {
+    target: 'nsis',
+    artifactName: '${productName}-${version}-setup.${ext}'
+  },
+  nsis: {
+    oneClick: false,
+    allowToChangeInstallationDirectory: true
+  }
+}

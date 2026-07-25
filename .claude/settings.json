@@ -1,0 +1,27 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(where nvm *)",
+      "Bash(nvm list *)",
+      "Bash(where node *)",
+      "Bash(npm view *)",
+      "Bash(ls \"/c/Program Files \\(x86\\)/Microsoft Visual Studio/Installer/\" 2>&1)",
+      "Read(//c/Program Files \\\\\\(x86\\\\\\)/Microsoft Visual Studio/Installer//**)",
+      "Bash(\"/c/Program Files \\(x86\\)/Microsoft Visual Studio/Installer/vswhere.exe\" -products '*' -format json)",
+      "Bash(\"/c/Program Files \\(x86\\)/Microsoft Visual Studio/Installer/vswhere.exe\" -products '*' -prerelease -legacy -format json)",
+      "Read(//c/Program Files \\\\\\(x86\\\\\\)/Microsoft Visual Studio/2022/BuildTools/**)",
+      "Read(//c/Program Files \\\\\\(x86\\\\\\)/Microsoft Visual Studio/2022/BuildTools/VC/**)",
+      "Read(//c/Program Files/Microsoft Visual Studio/18/Community/VC/**)",
+      "Read(//c/Program Files \\\\\\(x86\\\\\\)/Microsoft Visual Studio/2022/BuildTools/VC/Tools/MSVC/**)",
+      "Read(//c/Program Files/Microsoft Visual Studio/18/Community/VC/Tools/MSVC/**)",
+      "Bash(npm ls *)",
+      "Bash(node -e \"console.log\\(require.resolve\\('node-gyp'\\)\\)\" --prefix \"/c/Users/Administrator/Desktop/programing/TEST/electronics-shop\")",
+      "Bash(find \"/c/Program Files/nodejs\" -iname \"find-visualstudio.js\" 2>&1)",
+      "Read(//c/Program Files/nodejs/**)",
+      "Read(//c/Program Files/nodejs/node_modules/npm/node_modules/node-gyp/lib/**)",
+      "Bash('/c/Program Files \\(x86\\)/Microsoft Visual Studio/Installer/vs_installer.exe' modify --installPath 'C:\\\\Program Files \\(x86\\)\\\\Microsoft Visual Studio\\\\2022\\\\BuildTools' --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --quiet --norestart --wait)",
+      "Bash(echo \"EXIT CODE: $?\")",
+      "Bash(ls \"/c/Program Files \\(x86\\)/Microsoft Visual Studio/2022/BuildTools/VC/Tools/MSVC\" 2>&1 *)"
+    ]
+  }
+}

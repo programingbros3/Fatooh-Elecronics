@@ -1,0 +1,75 @@
+import { useEffect, useState } from 'react'
+import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { useAuth } from '../context/AuthContext'
+import './MainLayout.css'
+
+const NAV_ITEMS = [
+  { to: '/dashboard', label: 'الرئيسية' },
+  { to: '/inventory', label: 'المخزون' },
+  { to: '/sales', label: 'المبيعات' },
+  { to: '/maintenance', label: 'الصيانة' },
+  { to: '/reports', label: 'التقارير' },
+  { to: '/daily-cash', label: 'الجرد اليومي' }
+]
+
+const DEFAULT_SHOP_NAME = 'محل الإلكترونيات'
+
+export default function MainLayout(): JSX.Element {
+  const { user, logout } = useAuth()
+  const navigate = useNavigate()
+  const [shopName, setShopName] = useState(DEFAULT_SHOP_NAME)
+  const [now, setNow] = useState(new Date())
+
+  useEffect(() => {
+    window.api.settings.get('shop_name').then((value) => {
+      if (value) setShopName(value)
+    })
+  }, [])
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 1000 * 30)
+    return () => clearInterval(timer)
+  }, [])
+
+  const handleLogout = (): void => {
+    logout()
+    navigate('/login')
+  }
+
+  return (
+    <div className="layout">
+      <aside className="sidebar">
+        <div className="sidebar__title">{shopName}</div>
+        <nav className="sidebar__nav">
+          {NAV_ITEMS.map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              className={({ isActive }) => `sidebar__link${isActive ? ' active' : ''}`}
+            >
+              {item.label}
+            </NavLink>
+          ))}
+        </nav>
+        <button className="sidebar__logout" onClick={handleLogout}>
+          تسجيل خروج
+        </button>
+      </aside>
+
+      <div className="main-area">
+        <header className="header">
+          <span className="header__shop-name">{shopName}</span>
+          <div className="header__meta">
+            <span>{user?.full_name}</span>
+            <span>
+              {now.toLocaleDateString('ar-EG')} - {now.toLocaleTimeString('ar-EG')}
+            </span>
+          </div>
+        </header>
+        <main className="content">
+          <Outlet />
+        </main>
+      </div>
+    </div>
+  )
+}
