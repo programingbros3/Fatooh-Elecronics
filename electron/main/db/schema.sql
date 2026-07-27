@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS items (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     barcode TEXT UNIQUE,              -- ممكن يكون NULL لو ما إله باركود ولازم يُختار يدويًا
     name TEXT NOT NULL,
-    category_id INTEGER REFERENCES categories(id),
+    category_id INTEGER NOT NULL REFERENCES categories(id),
     purchase_price REAL NOT NULL DEFAULT 0,
     wholesale_price REAL NOT NULL DEFAULT 0,
     retail_price REAL NOT NULL DEFAULT 0,
@@ -152,9 +152,22 @@ CREATE TABLE IF NOT EXISTS settings (
     value TEXT
 );
 
+-- السجل الموحّد لكل عملية بيع/إرجاع/تسليم صيانة، يعتمد عليه الجرد اليومي لحساب "المتوقع"
+-- القاعدة: amount دايمًا موجب، type هو اللي بيحدد إشارتها بالحسبة (مش قيمة سالبة بالجدول)
+-- reference_id بدون foreign key صارم لأن جداول invoices/maintenance_requests لسا ما انبنت
+CREATE TABLE IF NOT EXISTS transactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    type TEXT NOT NULL CHECK(type IN ('sale', 'return', 'maintenance_delivery')),
+    amount REAL NOT NULL,
+    payment_method TEXT NOT NULL CHECK(payment_method IN ('cash', 'visa')),
+    reference_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- فهارس لتسريع البحث بالباركود والفلترة بالحالة والتاريخ
 CREATE INDEX IF NOT EXISTS idx_items_barcode ON items(barcode);
 CREATE INDEX IF NOT EXISTS idx_items_category ON items(category_id);
 CREATE INDEX IF NOT EXISTS idx_invoices_date ON invoices(created_at);
 CREATE INDEX IF NOT EXISTS idx_maintenance_status ON maintenance_requests(status);
 CREATE INDEX IF NOT EXISTS idx_daily_cash_date ON daily_cash_counts(count_date);
+CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(created_at);

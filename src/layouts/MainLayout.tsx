@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
+import { unwrapOrThrow } from '../utils/ipcResult'
 import './MainLayout.css'
 
 const NAV_ITEMS = [
@@ -12,7 +13,7 @@ const NAV_ITEMS = [
   { to: '/daily-cash', label: 'الجرد اليومي' }
 ]
 
-const DEFAULT_SHOP_NAME = 'محل الإلكترونيات'
+const DEFAULT_SHOP_NAME = 'فتوح للإلكترونيات'
 
 export default function MainLayout(): JSX.Element {
   const { user, logout } = useAuth()
@@ -21,9 +22,15 @@ export default function MainLayout(): JSX.Element {
   const [now, setNow] = useState(new Date())
 
   useEffect(() => {
-    window.api.settings.get('shop_name').then((value) => {
-      if (value) setShopName(value)
-    })
+    window.api.settings
+      .get('shop_name')
+      .then((result) => {
+        const value = unwrapOrThrow(result)
+        if (value) setShopName(value)
+      })
+      .catch(() => {
+        // فشل قراءة الإعداد مش حرج هون - نبقى على اسم المحل الافتراضي
+      })
   }, [])
 
   useEffect(() => {

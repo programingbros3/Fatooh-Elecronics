@@ -1,0 +1,70 @@
+.item-picker {
+  position: relative;
+}
+
+.item-picker__input {
+  width: 100%;
+  padding: 10px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  font-size: 14px;
+  background-color: var(--color-surface);
+  color: var(--color-text);
+}
+
+.item-picker__input:focus-visible {
+  border-color: var(--color-accent);
+}
+
+.item-picker__dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  left: 0;
+  z-index: 20;
+  max-height: 240px;
+  overflow-y: auto;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-md);
+}
+
+.item-picker__state {
+  padding: 12px 14px;
+  text-align: center;
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+
+.item-picker__option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 10px 14px;
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--color-border);
+  text-align: right;
+}
+
+.item-picker__option:last-child {
+  border-bottom: none;
+}
+
+.item-picker__option:hover {
+  background-color: var(--color-bg);
+}
+
+.item-picker__option-name {
+  font-size: 14px;
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.item-picker__option-meta {
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
