@@ -6,6 +6,7 @@ import './Login.css'
 export default function Login(): JSX.Element {
   const { login } = useAuth()
   const navigate = useNavigate()
+  const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -15,7 +16,7 @@ export default function Login(): JSX.Element {
     e.preventDefault()
     setError(null)
     setLoading(true)
-    const result = await login(password)
+    const result = await login(username, password)
     setLoading(false)
 
     if (result.success) {
@@ -44,6 +45,21 @@ export default function Login(): JSX.Element {
           {error && <div className="login-error">{error}</div>}
 
           <div className="login-field">
+            <label htmlFor="username">اسم المستخدم</label>
+            <div className="login-field__control">
+              <input
+                id="username"
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                autoComplete="username"
+                autoFocus
+                required
+              />
+            </div>
+          </div>
+
+          <div className="login-field">
             <label htmlFor="password">كلمة السر</label>
             <div className="login-field__control">
               <input
@@ -51,7 +67,7 @@ export default function Login(): JSX.Element {
                 type={showPassword ? 'text' : 'password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                autoFocus
+                autoComplete="current-password"
                 required
               />
               <button

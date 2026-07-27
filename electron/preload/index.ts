@@ -3,13 +3,38 @@ import type { IpcResult } from '../main/ipc/types'
 import type { LoginResult } from '../main/ipc/auth.ipc'
 import type { Transaction, TransactionType, TransactionPaymentMethod } from '../main/ipc/transactions.ipc'
 import type { Category, Item, ItemFilters, CreateItemData, UpdateItemData } from '../main/ipc/inventory.ipc'
+import type {
+  Invoice,
+  InvoiceItem,
+  InvoiceItemDetails,
+  InvoiceDetails,
+  InvoiceFilters,
+  ReturnRecord,
+  ReturnRecordDetails,
+  CreateInvoiceData,
+  CreateInvoiceItemData,
+  CreateReturnItemData
+} from '../main/ipc/sales.ipc'
+import type {
+  MaintenanceRequest,
+  MaintenanceOperation,
+  MaintenanceOperationDetails,
+  MaintenanceRequestDetails,
+  MaintenanceStatus,
+  MaintenanceFilters,
+  WarrantyRecord,
+  CreateMaintenanceRequestData,
+  CreateMaintenanceOperationData,
+  CreateWarrantyData,
+  DeliverMaintenanceData
+} from '../main/ipc/maintenance.ipc'
 
 // واجهة آمنة محدودة تُعرض للـ Renderer فقط - كل قناة IPC جديدة لازم تُضاف هون بشكل صريح
 // كل استدعاء بيرجع IpcResult<T> موحّد - راجع electron/main/ipc/helpers.ts
 const api = {
   auth: {
-    login: (password: string): Promise<IpcResult<LoginResult>> =>
-      ipcRenderer.invoke('auth:login', { password })
+    login: (username: string, password: string): Promise<IpcResult<LoginResult>> =>
+      ipcRenderer.invoke('auth:login', { username, password })
   },
   settings: {
     get: (key: string): Promise<IpcResult<string | null>> => ipcRenderer.invoke('settings:get', key),
@@ -44,7 +69,70 @@ const api = {
       ipcRenderer.invoke('inventory:receiveStock', id, addedQuantity),
     deleteItem: (id: number): Promise<IpcResult<void>> =>
       ipcRenderer.invoke('inventory:deleteItem', id)
+  },
+  sales: {
+    createInvoice: (data: CreateInvoiceData): Promise<IpcResult<InvoiceDetails>> =>
+      ipcRenderer.invoke('sales:createInvoice', data),
+    getInvoices: (filters?: InvoiceFilters): Promise<IpcResult<Invoice[]>> =>
+      ipcRenderer.invoke('sales:getInvoices', filters),
+    getInvoiceById: (id: number): Promise<IpcResult<InvoiceDetails>> =>
+      ipcRenderer.invoke('sales:getInvoiceById', id),
+    createReturn: (
+      invoiceId: number,
+      items: CreateReturnItemData[]
+    ): Promise<IpcResult<InvoiceDetails>> =>
+      ipcRenderer.invoke('sales:createReturn', invoiceId, items)
+  },
+  maintenance: {
+    createRequest: (
+      data: CreateMaintenanceRequestData
+    ): Promise<IpcResult<MaintenanceRequestDetails>> =>
+      ipcRenderer.invoke('maintenance:createRequest', data),
+    getRequests: (filters?: MaintenanceFilters): Promise<IpcResult<MaintenanceRequest[]>> =>
+      ipcRenderer.invoke('maintenance:getRequests', filters),
+    getRequestById: (id: number): Promise<IpcResult<MaintenanceRequestDetails>> =>
+      ipcRenderer.invoke('maintenance:getRequestById', id),
+    addOperation: (
+      requestId: number,
+      data: CreateMaintenanceOperationData
+    ): Promise<IpcResult<MaintenanceRequestDetails>> =>
+      ipcRenderer.invoke('maintenance:addOperation', requestId, data),
+    updateStatus: (
+      requestId: number,
+      status: MaintenanceStatus
+    ): Promise<IpcResult<MaintenanceRequestDetails>> =>
+      ipcRenderer.invoke('maintenance:updateStatus', requestId, status),
+    markDelivered: (
+      requestId: number,
+      data: DeliverMaintenanceData
+    ): Promise<IpcResult<MaintenanceRequestDetails>> =>
+      ipcRenderer.invoke('maintenance:markDelivered', requestId, data)
   }
+}
+
+// أنواع وحدتي المبيعات والصيانة معاد تصديرها من هون كمان، متل ما بقية الوحدات بتعمل بأنواعها
+export type {
+  Invoice,
+  InvoiceItem,
+  InvoiceItemDetails,
+  InvoiceDetails,
+  InvoiceFilters,
+  ReturnRecord,
+  ReturnRecordDetails,
+  CreateInvoiceData,
+  CreateInvoiceItemData,
+  CreateReturnItemData,
+  MaintenanceRequest,
+  MaintenanceOperation,
+  MaintenanceOperationDetails,
+  MaintenanceRequestDetails,
+  MaintenanceStatus,
+  MaintenanceFilters,
+  WarrantyRecord,
+  CreateMaintenanceRequestData,
+  CreateMaintenanceOperationData,
+  CreateWarrantyData,
+  DeliverMaintenanceData
 }
 
 export type Api = typeof api

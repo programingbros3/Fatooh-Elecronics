@@ -14,6 +14,22 @@ export interface Transaction {
   created_at: string
 }
 
+// نقطة الإدراج الوحيدة بجدول transactions - وحدات المبيعات والصيانة بتستدعيها مباشرة
+// (بتنفّذ ضمن نفس معاملة قاعدة البيانات تبعتها) بدل ما كل وحدة تكتب INSERT خاص فيها
+// أو تحسب مجاميع الكاش لحالها فتنفصل عن الجرد اليومي
+// ملاحظة: amount دايمًا موجب - type هو اللي بيحدد إشارتها وقت الحساب
+export function recordTransaction(
+  db: Database.Database,
+  type: TransactionType,
+  amount: number,
+  paymentMethod: TransactionPaymentMethod,
+  referenceId: number | null
+): void {
+  db.prepare(
+    'INSERT INTO transactions (type, amount, payment_method, reference_id) VALUES (?, ?, ?, ?)'
+  ).run(type, amount, paymentMethod, referenceId)
+}
+
 export function registerTransactionsIpc(db: Database.Database): void {
   ipcMain.handle(
     'transactions:record',
@@ -23,12 +39,7 @@ export function registerTransactionsIpc(db: Database.Database): void {
       amount: number,
       paymentMethod: TransactionPaymentMethod,
       referenceId: number | null
-    ) =>
-      handleIpc<void>(() => {
-        db.prepare(
-          'INSERT INTO transactions (type, amount, payment_method, reference_id) VALUES (?, ?, ?, ?)'
-        ).run(type, amount, paymentMethod, referenceId)
-      })
+    ) => handleIpc<void>(() => recordTransaction(db, type, amount, paymentMethod, referenceId))
   )
 
   ipcMain.handle('transactions:getByDateRange', (_event, from: string, to: string) =>

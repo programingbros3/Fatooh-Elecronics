@@ -79,10 +79,14 @@ CREATE TABLE IF NOT EXISTS maintenance_requests (
     customer_name TEXT,               -- اختياري، لو فاضي يُعرض "غير معروف"
     customer_phone TEXT,              -- اختياري
     device_name TEXT NOT NULL,
+    issue_description TEXT,           -- وصف العطل كما وصفه الزبون وقت الاستلام
+    -- نوع سعر الطلب: بيحدد من أي سعر بجدول items تُشتق تكلفة قطع الغيار المستهلكة بالعمليات
+    price_type TEXT NOT NULL DEFAULT 'retail' CHECK(price_type IN ('wholesale','retail')),
+    min_price REAL NOT NULL DEFAULT 0,      -- الحد الأدنى المتفق عليه وقت الاستلام، يُفحص وقت التسليم
     status TEXT NOT NULL DEFAULT 'in_progress'
         CHECK(status IN ('in_progress','repaired','failed','delivered')),
     payment_method TEXT CHECK(payment_method IN ('cash','visa')), -- يتحدد فقط عند التسليم
-    total_amount REAL NOT NULL DEFAULT 0,   -- مجموع العمليات، يُحسب عند التسليم
+    total_amount REAL NOT NULL DEFAULT 0,   -- المبلغ النهائي، يُثبَّت عند التسليم
     received_at TEXT NOT NULL DEFAULT (datetime('now')),
     delivered_at TEXT,
     created_by INTEGER REFERENCES users(id)
@@ -101,11 +105,16 @@ CREATE TABLE IF NOT EXISTS maintenance_operations (
 );
 
 -- الضمانات (تنطبق على بيع أو صيانة)
+-- ثلاث مسارات ربط منفصلة حسب مصدر الضمان:
+--   invoice_item_id           -> ضمان على بند بيع (لسا ما انبنى - TODO بوحدة المبيعات)
+--   maintenance_request_id    -> ضمان على طلب صيانة ككل، يُدخَل لحظة التسليم (المسار المستخدم اليوم)
+--   maintenance_operation_id  -> ضمان على عملية صيانة واحدة (محجوز لتفصيل مستقبلي، غير مستخدم)
 CREATE TABLE IF NOT EXISTS warranties (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     source_type TEXT NOT NULL CHECK(source_type IN ('sale','maintenance')),
     invoice_item_id INTEGER REFERENCES invoice_items(id),
     maintenance_operation_id INTEGER REFERENCES maintenance_operations(id),
+    maintenance_request_id INTEGER REFERENCES maintenance_requests(id),
     duration_value INTEGER NOT NULL,
     duration_unit TEXT NOT NULL CHECK(duration_unit IN ('day','week','month','year')),
     start_date TEXT NOT NULL DEFAULT (datetime('now')),

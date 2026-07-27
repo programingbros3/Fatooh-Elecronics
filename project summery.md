@@ -47,6 +47,21 @@ Electron main process code lives under `electron/main`.
   - Executes SQL schema migrations from `schema.sql`.
   - Seeds a default `admin` user on first run.
   - Uses bcrypt for password hashing.
+#### Adding a column to an existing table — the required pattern for every future module
+**هذا نمط عام للمشروع كله، مش تفصيل خاص بوحدة الصيانة.** أول من احتاجه كانت الصيانة، لكن أي وحدة لاحقة (تقارير، جرد يومي، إدارة مستخدمين...) تحتاج توسيع جدول موجود لازم تمشي بنفس الطريق.
+
+**المشكلة**: `schema.sql` كله `CREATE TABLE IF NOT EXISTS`. قاعدة بيانات موجودة عند مستخدم فيها الجدول أصلاً **بتتخطى التعريف الجديد بالكامل**، فأي عمود بتضيفه على جدول قائم ما رح يظهر عندها أبداً — بس رح يشتغل تمام عندك لو قاعدتك جديدة. هاد الفرق بين "شغّال عندي" و"مكسور عند الفريق".
+
+**الحل**: `addMissingColumns(db)` في `migrate.ts`، بتنفّذ بعد `db.exec(schemaSql)` مباشرة. بتمر على مصفوفة `ADDED_COLUMNS`، وبتقرأ `PRAGMA table_info(<table>)` لكل عمود، وبتنفّذ `ALTER TABLE ... ADD COLUMN` بس للناقص. آمنة للتشغيل بكل إقلاع (idempotent)، والصفوف الموجودة بتاخد قيمة `DEFAULT`.
+
+**الخطوات لأي عمود جديد على جدول موجود:**
+1. عدّل تعريف الجدول في `schema.sql` (لقواعد البيانات الجديدة).
+2. ضيف سطر في `ADDED_COLUMNS` بـ `migrate.ts` (لقواعد البيانات القائمة).
+3. حدّث الأنواع في `electron/main/ipc/*.ts` و`src/types/*.ts`.
+
+**القيد الذي لا يمكن تجاوزه**: كل مُدخَل في `ADDED_COLUMNS` لازم يكون إضافة آمنة — nullable، أو `NOT NULL` مع `DEFAULT`. و`ALTER TABLE ADD COLUMN` في SQLite **لا يستطيع** إضافة أو تعديل قيد `CHECK` أو `UNIQUE` على جدول قائم؛ هذا يتطلب إعادة بناء الجدول كاملاً (إنشاء جدول جديد → نسخ الصفوف → حذف القديم → إعادة تسمية). لذلك أي تغيير على قيم `CHECK` مسموحة هو قرار أثقل بكثير من إضافة عمود — وهذا بالضبط سبب عدم إضافة حالة صيانة جديدة (انظر Design decisions في Maintenance Module).
+
+المصفوفة تحمل حالياً الأعمدة الأربعة التي أضافتها وحدة الصيانة: `maintenance_requests.issue_description`, `.price_type`, `.min_price`, و`warranties.maintenance_request_id`.
 
 - `electron/main/db/schema.sql`
   - SQLite schema definitions for all tables: `users`, `settings`, `categories`, `items`, `invoices`, `invoice_items`, `returns`, `maintenance_requests`, `maintenance_operations`, `warranties`, `daily_cash_counts`, `cash_withdrawals`, `backups_log`, `transactions`.
@@ -83,6 +98,94 @@ Seeded on first run with four default categories: اكسسوارات كمبيو�
 - `quantity <= min_quantity` → `'low'` (قارب على الانتهاء)
 - غير ذلك → `'available'` (متوفر)
 
+### Sales Tables
+كل الكتابة على هذه الجداول تمر حصراً عبر `electron/main/ipc/sales.ipc.ts` (انظر قسم **Sales Module** أدناه).
+
+#### `invoices`
+| column | type | notes |
+|--------|------|-------|
+| `id` | INTEGER PK AUTOINCREMENT | |
+| `invoice_number` | TEXT NOT NULL UNIQUE | بصيغة `INV-YYYYMMDD-NNNN`، يُولَّد داخل `sales.ipc.ts` |
+| `default_price_type` | TEXT NOT NULL CHECK(`wholesale`/`retail`) | نوع الزبون للفاتورة ككل |
+| `payment_method` | TEXT NOT NULL CHECK(`cash`/`visa`) | |
+| `discount_amount` | REAL NOT NULL DEFAULT 0 | خصم مبلغ ثابت على كامل الفاتورة |
+| `total_amount` | REAL NOT NULL DEFAULT 0 | الصافي بعد الخصم — نفس المبلغ الذي يُسجَّل في `transactions` |
+| `created_by` | INTEGER → users(id) | حالياً `NULL` دائماً — انظر قرارات التصميم في **Sales Module** |
+| `created_at` | TEXT NOT NULL DEFAULT datetime('now') | |
+
+#### `invoice_items`
+| column | type | notes |
+|--------|------|-------|
+| `id` | INTEGER PK AUTOINCREMENT | |
+| `invoice_id` | INTEGER NOT NULL → invoices(id) ON DELETE CASCADE | |
+| `item_id` | INTEGER NOT NULL → items(id) | **لا يتكرر ضمن نفس الفاتورة** (يفرضه `sales.ipc.ts`) |
+| `quantity` | INTEGER NOT NULL | |
+| `price_type` | TEXT NOT NULL CHECK(`wholesale`/`retail`) | قد يخالف `default_price_type` (استثناء يدوي لسطر واحد) |
+| `unit_price` | REAL NOT NULL | يُقرأ من صف `items` وقت البيع حسب `price_type`، لا يأتي من الواجهة |
+| `discount_amount` | REAL NOT NULL DEFAULT 0 | خصم السطر — **يبقى 0 دائماً حالياً**، الخصم مطبَّق على مستوى الفاتورة فقط |
+| `line_total` | REAL NOT NULL | `quantity × unit_price` |
+
+#### `returns`
+| column | type | notes |
+|--------|------|-------|
+| `id` | INTEGER PK AUTOINCREMENT | |
+| `original_invoice_id` | INTEGER → invoices(id) | |
+| `item_id` | INTEGER NOT NULL → items(id) | لا بد أن يكون أحد بنود الفاتورة الأصلية |
+| `quantity` | INTEGER NOT NULL | لا يتجاوز المتبقي (المُباع ناقص ما أُرجع سابقاً) |
+| `price_type` | TEXT NOT NULL CHECK(`wholesale`/`retail`) | منسوخ من بند الفاتورة الأصلي |
+| `amount` | REAL NOT NULL | حصة الكمية المرتجعة من صافي البند بعد توزيع خصم الفاتورة بالتناسب |
+| `created_by` | INTEGER → users(id) | `NULL` حالياً، لنفس سبب `invoices.created_by` |
+| `created_at` | TEXT NOT NULL DEFAULT datetime('now') | |
+
+صف واحد في `returns` لكل صنف مُرجَع، لكن **عملية الإرجاع الواحدة تُنتج صف `transactions` واحداً فقط** بمجموع المبالغ.
+
+### Maintenance Tables
+كل الكتابة على هذه الجداول تمر حصراً عبر `electron/main/ipc/maintenance.ipc.ts` (انظر قسم **Maintenance Module** أدناه).
+
+#### `maintenance_requests`
+| column | type | notes |
+|--------|------|-------|
+| `id` | INTEGER PK AUTOINCREMENT | |
+| `customer_name` | TEXT | nullable — يُعرض "غير معروف" إذا كان فارغاً |
+| `customer_phone` | TEXT | nullable |
+| `device_name` | TEXT NOT NULL | الحقل الإلزامي الوحيد في نموذج الاستلام |
+| `issue_description` | TEXT | **عمود مُضاف في يوم الصيانة** — وصف العطل كما وصفه الزبون |
+| `price_type` | TEXT NOT NULL DEFAULT `'retail'` CHECK(`wholesale`/`retail`) | **عمود مُضاف** — يحدد من أي سعر في `items` تُشتق تكلفة قطع الغيار |
+| `min_price` | REAL NOT NULL DEFAULT 0 | **عمود مُضاف** — الحد الأدنى المتفق عليه وقت الاستلام، يُفحص وقت التسليم |
+| `status` | TEXT NOT NULL DEFAULT `'in_progress'` CHECK(`in_progress`/`repaired`/`failed`/`delivered`) | القيم كما هي في المخطط الأصلي — لم تُضف حالة جديدة (انظر قرارات التصميم) |
+| `payment_method` | TEXT CHECK(`cash`/`visa`) | يبقى `NULL` حتى لحظة التسليم |
+| `total_amount` | REAL NOT NULL DEFAULT 0 | يبقى `0` حتى التسليم، ثم يُثبَّت على المبلغ النهائي — نفس المبلغ في `transactions` |
+| `received_at` | TEXT NOT NULL DEFAULT datetime('now') | لحظة الاستلام |
+| `delivered_at` | TEXT | `NULL` حتى التسليم |
+| `created_by` | INTEGER → users(id) | `NULL` دائماً، لنفس سبب `invoices.created_by` |
+
+#### `maintenance_operations`
+| column | type | notes |
+|--------|------|-------|
+| `id` | INTEGER PK AUTOINCREMENT | |
+| `maintenance_request_id` | INTEGER NOT NULL → maintenance_requests(id) ON DELETE CASCADE | |
+| `description` | TEXT NOT NULL | مثال: "تغيير شاشة" |
+| `price` | REAL NOT NULL | تكلفة الإجراء — تُشتق من صف `items` إذا كان مرتبطاً بقطعة ولم تُرسل قيمة صريحة |
+| `notes` | TEXT | nullable |
+| `linked_item_id` | INTEGER → items(id) | nullable — قطعة الغيار المستهلكة |
+| `linked_item_quantity` | INTEGER | nullable — الكمية المخصومة من المخزون |
+| `created_at` | TEXT NOT NULL DEFAULT datetime('now') | يُعرض بـ `formatDateTime` في سجل العمليات |
+
+**عكس بنود الفاتورة، يجوز تكرار نفس `linked_item_id` على أكثر من عملية** في الطلب الواحد — لا يوجد مفهوم "مرتجع" في الصيانة يحتاج مطابقة السطر بالصنف، فالسبب الذي منع التكرار في `invoice_items` غير موجود هنا.
+
+#### `warranties` (مسار الصيانة)
+الجدول مشترك بين البيع والصيانة عبر `source_type`. أُضيف له عمود `maintenance_request_id INTEGER → maintenance_requests(id)`، فصارت ثلاثة مسارات ربط منفصلة:
+
+| العمود | المصدر | الحالة |
+|--------|--------|--------|
+| `invoice_item_id` | ضمان على بند بيع | **غير مستخدم** — لا يزال TODO في وحدة المبيعات |
+| `maintenance_request_id` | ضمان على طلب صيانة ككل | **المسار الوحيد المستخدم فعلياً اليوم**، يُكتب لحظة التسليم |
+| `maintenance_operation_id` | ضمان على عملية صيانة واحدة | محجوز لتفصيل مستقبلي، يُكتب `NULL` دائماً حالياً |
+
+`start_date` و`end_date` يُخزَّنان بصيغة `YYYY-MM-DD` (وليس `datetime`) حتى يقرأهما `src/utils/warranty.ts` كتوقيت محلي بدون انزياح يوم.
+
+> **الأعمدة الأربعة المُضافة في يوم الصيانة** — `maintenance_requests.issue_description` (لم يكن هناك مكان لوصف العطل أصلاً)، `.price_type` (لتحديد مصدر تسعير قطع الغيار)، `.min_price` (لفحص الحد الأدنى عند التسليم)، و`warranties.maintenance_request_id` (لأن الجدول كان يربط الصيانة بـ `maintenance_operation_id` فقط، ولا مكان لضمان على مستوى الطلب ككل). كلها إضافات آمنة (nullable أو `NOT NULL` مع `DEFAULT`)، ومسجَّلة في `ADDED_COLUMNS` بـ `migrate.ts` — انظر "Adding a column to an existing table" في قسم Electron Main Process، فهذا النمط عام لكل الوحدات لا خاص بالصيانة.
+
 ### The `transactions` Table — Mandatory Shared Ledger
 `transactions` is the single unified record of every cash-moving event in the shop. It exists because the daily cash count (`الجرد اليومي`) computes its "expected" cash/visa totals automatically by summing this table for a given day/date-range, split by `payment_method` — it does **not** and must not re-derive totals by separately querying `invoices`, `returns`, and `maintenance_requests`.
 
@@ -90,12 +193,12 @@ Seeded on first run with four default categories: اكسسوارات كمبيو�
 - `type TEXT NOT NULL CHECK(type IN ('sale', 'return', 'maintenance_delivery'))`
 - `amount REAL NOT NULL` — always positive; `type` determines the sign in any calculation, the row itself never stores a negative amount.
 - `payment_method TEXT NOT NULL CHECK(payment_method IN ('cash', 'visa'))`
-- `reference_id INTEGER` — the invoice id or maintenance request id; intentionally not a strict foreign key since those reference tables don't exist yet.
+- `reference_id INTEGER` — the invoice id (for `sale`/`return`) or the maintenance request id (for `maintenance_delivery`); intentionally **not** a strict foreign key, because one column points at two different tables depending on `type`.
 - `created_at TEXT NOT NULL DEFAULT (datetime('now'))`
 
 **The rule every team member must follow:**
 - **Sales module**: every successful sale inserts a `type='sale'` row; every return inserts a `type='return'` row (same positive `amount` — the daily cash module subtracts it because it's a `return`, not because the value is negative).
-- **Maintenance module**: a `type='maintenance_delivery'` row is inserted **only** at the moment "تم التسليم" (delivered) is pressed — never at intake, never mid-repair.
+- **Maintenance module**: a `type='maintenance_delivery'` row is inserted **only** at the moment "تم التسليم" (delivered) is pressed — never at intake, never mid-repair. **هذه القاعدة مطبَّقة ومختبَرة فعلياً الآن**: `maintenance:createRequest` و`maintenance:addOperation` لا يلمسان جدول `transactions` إطلاقاً، والصف الوحيد يُكتب داخل معاملة `maintenance:markDelivered`.
 - **Daily cash module**: computes "expected" by summing/subtracting `transactions` rows for the target date, split by `payment_method` (cash and visa computed independently).
 
 **🔒 It is mandatory for both the Sales and Maintenance modules to write through this table instead of computing their own totals.** Any module that bypasses `transactions` and does its own cash-total math will silently desync from the daily cash count.
@@ -105,12 +208,16 @@ The IPC layer is split between main handlers and the renderer-safe preload bridg
 
 - `electron/main/ipc/index.ts`
   - Central register function for IPC handlers.
-  - Calls `registerAuthIpc`, `registerSettingsIpc`, and `registerTransactionsIpc`.
+  - Calls `registerAuthIpc`, `registerSettingsIpc`, `registerTransactionsIpc`, `registerInventoryIpc`, `registerSalesIpc`, and `registerMaintenanceIpc`.
 
 - `electron/main/ipc/auth.ipc.ts`
-  - Handles `auth:login` IPC requests from the renderer.
-  - Validates username and password against the `users` table.
-  - Returns `success`, `user`, and `message` fields, wrapped in `IpcResult` via `handleIpc`.
+  - Handles `auth:login` IPC requests from the renderer, wrapped in `IpcResult` via `handleIpc`.
+  - `registerAuthIpc(db)` — يأخذ اتصال قاعدة البيانات لأن التحقق يقرأ من جدول `users`.
+  - يستقبل `{ username, password }`، يقرأ صف `users` بالـ `username`، يرفض الحساب المعطَّل (`is_active = 0`)، ثم يطابق كلمة السر بـ **`bcrypt.compareSync` مع `password_hash`** المخزَّن. لا توجد أي مقارنة نص صريح في أي مسار.
+  - يُرجع `{ success, user?, message? }` حيث `user` هو `{ id, username, full_name }` — **`password_hash` لا يغادر الـ main process إطلاقاً**.
+  - **رسالة فشل واحدة لكل الحالات** (`اسم المستخدم أو كلمة السر غير صحيحة`) سواء كان الاسم غير موجود أو الحساب معطَّلاً أو كلمة السر خاطئة — التفريق بينها يكشف للمهاجم أن الاسم موجود. ولنفس السبب يُنفَّذ `bcrypt.compareSync` على هاش وهمي عند عدم وجود المستخدم، حتى يبقى زمن الرد متقارباً فلا يُستدل على وجود الاسم من فرق التوقيت.
+  - يستخدم `compareSync` لا `compare` غير المتزامنة، لأن `handleIpc` في المشروع كله متزامن (مثل `better-sqlite3`)؛ تحويله لغير متزامن يمس كل الوحدات لا هذا الملف وحده.
+  - > 🔐 **هذا الملف يستاهل مراجعة أمنية دورية — كان فيه ثغرة تجاوز مصادقة كاملة.** التفاصيل الكاملة في "Security incident" ضمن Important Notes. لا تضِف أي ثابت كلمة سر ولا مسار تحقق بديل هنا ولو "مؤقتاً للتطوير".
 
 - `electron/main/ipc/settings.ipc.ts`
   - Handles `settings:get` and `settings:set` IPC requests.
@@ -124,7 +231,8 @@ The IPC layer is split between main handlers and the renderer-safe preload bridg
   - `transactions:getByDateRange(from, to)` returns every row with `created_at` between the two bounds (inclusive), for the daily cash count and reports to sum.
   - Exports the `Transaction`, `TransactionType`, and `TransactionPaymentMethod` types used by `preload/index.ts`.
   - Wrapped in `IpcResult` via `handleIpc`.
-  - **Not wired to any screen yet** — Sales and Maintenance are still placeholders. This module exists purely as the shared foundation both of them are required to call into once built.
+  - **`recordTransaction(db, type, amount, paymentMethod, referenceId)` — exported plain function, the single INSERT site for this table.** The `transactions:record` handler is now just a thin `handleIpc` wrapper around it, and both `sales.ipc.ts` and `maintenance.ipc.ts` call it directly so the ledger row lands **inside the same `db.transaction(...)`** as the sale/return/delivery itself (an `ipcMain.handle` callback can't be invoked from another main-process module, and even if it could it would commit separately).
+  - **Now wired to two real screens**: Sales (`sale` / `return`) and Maintenance (`maintenance_delivery`). Daily cash remains the only planned consumer that reads it.
 
 - `electron/main/ipc/inventory.ipc.ts`
   - Handles all inventory-related IPC channels. All handlers are wrapped via `handleIpc`.
@@ -140,15 +248,30 @@ The IPC layer is split between main handlers and the renderer-safe preload bridg
   - **`inventory:updateItem(id, data)`** → updates only the supplied fields (never touches `quantity`) and auto-sets `updated_at = datetime('now')`. Returns the updated `Item`.
   - **`inventory:receiveStock(id, addedQuantity)`** → increments `quantity` by `addedQuantity`, sets `last_received_at = date('now')` and `updated_at`. Throws `BusinessError` if `addedQuantity <= 0`. Returns the updated `Item`.
   - **`inventory:deleteItem(id)`** → deletes the item only if it has no linked `invoice_items` or `maintenance_operations` rows; otherwise throws a descriptive `BusinessError` (see `helpers.ts`).
+  - **Exported plain functions — the only entry point other modules may use to touch the `items` table** (they are not IPC channels; they're imported directly by other main-process modules so they run inside the caller's `db.transaction(...)`):
+    - **`getItemById(db, id): Item | null`** — single-row read. Sales uses it to resolve the authoritative `wholesale_price`/`retail_price` at sale time.
+    - **`adjustItemQuantity(db, id, delta): Item`** — the one and only quantity mutation path outside inventory itself. `delta` is negative on a sale and positive on a return. Throws `BusinessError` if the item is missing, or if the result would go below zero (`الكمية المتوفرة من "..." غير كافية`) — this is what makes overselling impossible. Also refreshes `updated_at`; it deliberately does **not** touch `last_received_at` (that belongs to `inventory:receiveStock` only).
+  - **Rule for every future module**: no module outside `inventory.ipc.ts` may write its own `SELECT`/`UPDATE` against `items` — go through these two functions (or an existing IPC channel) instead.
 
 #### BusinessError (helpers.ts)
 `BusinessError extends Error` is exported from `helpers.ts`. When thrown inside any `handleIpc` callback, its message is passed through to the renderer as-is (in Arabic) instead of being replaced by the generic fallback. Use it for business-rule violations like referential-integrity guards in `deleteItem` or invalid input checks in `receiveStock`. Do **not** use it for unexpected or unknown errors — those should throw plain `Error` and let the fallback message fire.
 
+- `electron/main/ipc/sales.ipc.ts`
+  - Handles the four `sales:*` channels (invoice creation, listing, details, returns). All handlers are wrapped via `handleIpc`, and the two write channels run their whole body inside a `db.transaction(...)`.
+  - Exports `Invoice`, `InvoiceItem`, `InvoiceItemDetails`, `InvoiceDetails`, `ReturnRecord`, `ReturnRecordDetails`, `InvoiceFilters`, `CreateInvoiceData`, `CreateInvoiceItemData`, `CreateReturnItemData` — imported and re-exported by `preload/index.ts`.
+  - **Full documentation of the channels, payload shapes and design decisions is in the dedicated "Sales Module" section below.**
+
+- `electron/main/ipc/maintenance.ipc.ts`
+  - Handles the six `maintenance:*` channels (intake, listing, details, operations, status, delivery). All handlers are wrapped via `handleIpc`, and the two write channels that touch more than one table (`addOperation`, `markDelivered`) run their whole body inside a `db.transaction(...)`.
+  - Exports `MaintenanceRequest`, `MaintenanceOperation`, `MaintenanceOperationDetails`, `MaintenanceRequestDetails`, `MaintenanceStatus`, `MaintenanceFilters`, `WarrantyRecord`, `CreateMaintenanceRequestData`, `CreateMaintenanceOperationData`, `CreateWarrantyData`, `DeliverMaintenanceData` — imported and re-exported by `preload/index.ts`.
+  - **Full documentation of the channels, payload shapes and design decisions is in the dedicated "Maintenance Module" section below.**
+
 - `electron/preload/index.ts`
   - Exposes a secure `window.api` object to the renderer.
-  - Provides `auth.login`, `settings.get`, `settings.set`, `transactions.record`, `transactions.getByDateRange`, and the full `inventory.*` API (see below).
+  - Provides `auth.login(username, password)`, `settings.get`, `settings.set`, `transactions.record`, `transactions.getByDateRange`, the full `inventory.*` API, the full `sales.*` API, and the full `maintenance.*` API (see below).
   - Uses `contextBridge` and `ipcRenderer.invoke`.
   - Every method is typed to resolve `Promise<IpcResult<T>>`.
+  - Re-exports the sales and maintenance types (`export type { Invoice, ..., MaintenanceRequest, ... }`) alongside `Api`.
 
 ## IPC Response Convention
 Every IPC handler in this project follows one unified response shape, so the renderer can handle success and failure the same way regardless of which feature module (auth, inventory, sales, maintenance, reports, daily cash, ...) it belongs to.
@@ -162,6 +285,7 @@ Every IPC handler in this project follows one unified response shape, so the ren
   - Runs `fn()` and returns `{ success: true, data }` on success.
   - Catches any thrown exception (e.g. a `better-sqlite3` `UNIQUE` constraint violation) and returns `{ success: false, error }` with a clear Arabic message, instead of letting the app crash or leaking a raw driver message like `UNIQUE constraint failed: items.barcode`.
   - Maps known `UNIQUE` constraints (`users.username`, `items.barcode`, `categories.name`, `invoices.invoice_number`, `daily_cash_counts.count_date`) to friendly Arabic messages, with a generic Arabic fallback for anything unrecognized.
+  - **الوحدات المضافة حديثاً لم تُضِف أي قيد `UNIQUE` جديد**: وحدة الصيانة لا تولّد رقم طلب متسلسل (بعكس `invoices.invoice_number`)، والأعمدة الثلاثة المضافة لـ `maintenance_requests` كلها بلا قيد تفرّد — لذلك لا يوجد سطر جديد في هذه الخريطة. أي عمود `UNIQUE` يُضاف مستقبلاً يجب أن يُسجَّل هنا وإلا ظهرت الرسالة العامة للمستخدم.
   - Handlers stay synchronous, matching the rest of the codebase's use of `better-sqlite3`'s synchronous API.
 
 - `src/utils/ipcResult.ts`
@@ -192,7 +316,7 @@ Renderer source is under `src`.
 - `src/context/AuthContext.tsx`
   - Defines `AuthContext` and `AuthProvider`.
   - Manages current user state.
-  - Implements `login` using `window.api.auth.login`.
+  - Implements `login(username, password)` using `window.api.auth.login`. `setUser` تُغذّى حصراً من `result.user` العائد من الـ IPC — المكوّن لا يبني كائن مستخدم من عنده أبداً.
   - Implements `logout` to clear state.
 
 - `src/routes/ProtectedRoute.tsx`
@@ -213,9 +337,10 @@ Renderer source is under `src`.
 The app includes several page components. Most are currently placeholders.
 
 - `src/pages/Login/Login.tsx`
-  - Single centered login card with the shop brand (logo mark, "فتوح للإلكترونيات", tagline) above a password field (plus a show/hide toggle for it).
-  - Uses `useAuth` from context.
-  - On successful login, navigates to `/dashboard`.
+  - Single centered login card with the shop brand (logo mark, "فتوح للإلكترونيات", tagline) above a **username field and** a password field (plus a show/hide toggle for the password).
+  - حقل اسم المستخدم أُضيف مع إصلاح ثغرة المصادقة (انظر Security incident في Important Notes) — التحقق الحقيقي مقابل جدول `users` يحتاج معرفة *أي* مستخدم يسجّل الدخول، وليس كلمة سر وحدها.
+  - Uses `useAuth` from context, calling `login(username, password)`.
+  - On successful login, navigates to `/dashboard`. عند الفشل تظهر رسالة الخادم العربية في `.login-error`.
 
 - `src/pages/Login/Login.css`
   - Styles the login page: a centered card on the app background, with the brand mark/name/tagline, a divider, then the form — following the design system in `src/styles/theme.css`.
@@ -250,11 +375,13 @@ The app includes several page components. Most are currently placeholders.
   - **Validation** (client-side): an item must be selected, and the added quantity must be a positive integer (`> 0`) — mirrors the same rule `inventory:receiveStock` enforces server-side via `BusinessError`.
   - **Save**: calls `window.api.inventory.receiveStock(item.id, addedQuantity)`. On success, calls the parent's `onReceived()` (which bumps `Inventory.tsx`'s `reloadToken` and shows a success toast, the same pattern `ItemFormModal`'s `onSaved` uses) then `onClose()`. On failure, shows the backend's Arabic error message inline via a `submitError` banner and leaves the modal open.
 
-- `src/pages/Sales/Sales.tsx`
-  - Shows a placeholder page titled `المبيعات`.
+- `src/pages/Sales/Sales.tsx` + `src/pages/Sales/components/`
+  - The real sales screens: a two-tab shell (`بيع جديد` / `الفواتير`) over `NewSale.tsx`, `InvoicesList.tsx` and `InvoiceDetailsModal.tsx`.
+  - **Fully documented in the "Sales Module" section above** — that section is the reference for both these pages and their IPC layer.
 
-- `src/pages/Maintenance/Maintenance.tsx`
-  - Shows a placeholder page titled `الصيانة`.
+- `src/pages/Maintenance/Maintenance.tsx` + `src/pages/Maintenance/components/`
+  - The real maintenance screens: a two-tab shell (`استلام جهاز` / `طلبات الصيانة`) over `NewMaintenanceRequest.tsx`, `MaintenanceRequests.tsx`, `MaintenanceRequestDetailsModal.tsx`, `AddOperationModal.tsx` and `DeliverRequestModal.tsx`, plus a shared `status.ts` label/variant map.
+  - **Fully documented in the "Maintenance Module" section above** — that section is the reference for both these pages and their IPC layer.
 
 - `src/pages/Reports/Reports.tsx`
   - Shows a placeholder page titled `التقارير`.
@@ -293,10 +420,10 @@ The app includes several page components. Most are currently placeholders.
 
 - `src/components/shared/StatusFilterSelect.tsx` / `StatusFilterSelect.css`
   - Generic dropdown for filtering by status. Takes `options: { value; label }[]` as a prop, with an "all" option prepended automatically.
-  - Used for the inventory status filter today; reusable for maintenance status and warranty status filters later.
+  - Used by the inventory status filter and the maintenance request status filter (which passes `allLabel="كل الحالات"` and its own `STATUS_OPTIONS` from `src/pages/Maintenance/status.ts`); still reusable for a warranty status filter later.
 
 - `src/components/shared/ItemPicker.tsx` / `ItemPicker.css`
-  - A generic manual item search/select field — **not** inventory-specific logic, meant to be reused anywhere an item from the shared `items` table needs to be picked (receiving stock today; linking a maintenance operation to a part, or picking an item without a barcode in Sales, later).
+  - A generic manual item search/select field — **not** inventory-specific logic, meant to be reused anywhere an item from the shared `items` table needs to be picked. Three consumers today: receiving stock (`ReceiveStockModal`), adding a cart line without a barcode (`NewSale`), and linking a spare part to a maintenance operation (`AddOperationModal`).
   - Free-text input, debounced (~300ms, overridable via `debounceMs` like `SearchInput`) against `window.api.inventory.getItems({ search })`, showing a dropdown of matches (name + barcode/quantity) while typing. Closes on selection, on Escape, or on an outside click.
   - Props: `onSelect(item: Item)` (called on pick), optional `placeholder`, optional `debounceMs`. After a pick, the input keeps showing the selected item's name; the caller renders any further selected-item detail itself (see `ReceiveStockModal` above for the pattern).
   - First consumer is `ReceiveStockModal`; any future module wiring an action to an inventory item should reuse this instead of hand-rolling its own search+dropdown.
@@ -313,6 +440,7 @@ The app includes several page components. Most are currently placeholders.
 - `src/styles/theme.css`
   - The single, unified source of the app's design system — every page and shared component reads its colors, radius, shadows, and transitions from these CSS variables instead of hardcoding values.
   - Palette: deep slate (`--color-primary`) for structural elements and headings, teal (`--color-accent`) for buttons/links/focus states, plus semantic success/warning/danger colors and neutral surface/border/text tones.
+  - Each interactive color has a matching `-hover` step: `--color-primary-hover`, `--color-accent-hover`, `--color-danger-hover`, and `--color-success-hover` (added by the maintenance module for the "تم التسليم" confirm buttons — the palette had no darker green until then). **إذا احتجت درجة لون جديدة، ضِفها هنا كمتغيّر ولا تكتب قيمة ثابتة في CSS الوحدة**؛ ملف الثيم هو المكان الوحيد المسموح فيه بقيم `#hex` صريحة.
   - Also defines a two-step radius scale (`--radius`, `--radius-sm`), a shadow scale (`--shadow-sm/md/lg`), and a shared `--transition` timing used for hover/focus states app-wide.
   - Sets base styling for `html`, `body`, and form elements, including a consistent `:focus-visible` ring using the accent color.
   - Configures RTL direction and font settings.
@@ -321,13 +449,25 @@ The app includes several page components. Most are currently placeholders.
 ### Types
 - `src/types/global.d.ts`
   - Declares any global TypeScript types used by the app.
-  - Declares the `window.api` shape (`auth`, `settings`, `transactions`, `inventory`) consumed by renderer components — kept in sync by hand with `electron/preload/index.ts` since `src` and `electron` are separate TypeScript projects.
-  - Imports `Category`, `Item`, `ItemFilters`, `CreateItemData`, `UpdateItemData` from `./inventory` for typing `window.api.inventory`.
+  - Declares `AuthUser` as `{ id, username, full_name }` — مطابق لما يُرجعه `auth.ipc.ts` بعد إصلاح المصادقة.
+  - Declares the `window.api` shape (`auth`, `settings`, `transactions`, `inventory`, `sales`, `maintenance`) consumed by renderer components — kept in sync by hand with `electron/preload/index.ts` since `src` and `electron` are separate TypeScript projects. **Adding an IPC channel means editing three files: the handler, `preload/index.ts`, and this one.**
+  - Imports the per-module types from `./inventory`, `./sales` and `./maintenance` for typing each `window.api.*` namespace.
 
 - `src/types/inventory.ts`
   - `Category` — mirrors the `categories` table row (`id`, `name`).
   - `Item` — mirrors the `items` table row in `snake_case` (all columns including nullable `barcode`, `last_received_at`, `notes`).
   - `ItemStatus` — union type `'available' | 'low' | 'out'`. Never stored in the DB; always computed from `quantity` vs `min_quantity` via `getItemStatus()`.
+
+- `src/types/sales.ts`
+  - Renderer-side mirror of the sales row/payload shapes returned by `electron/main/ipc/sales.ipc.ts` (`Invoice`, `InvoiceItem`, `InvoiceItemDetails`, `InvoiceDetails`, `ReturnRecord`, `ReturnRecordDetails`, `InvoiceFilters`, `CreateInvoiceData`, `CreateInvoiceItemData`, `CreateReturnItemData`), in `snake_case` like the DB rows.
+  - Intentionally duplicated across the process boundary for the same reason as `src/types/inventory.ts`.
+  - **Imports `PriceType` and `PaymentMethod` from `./shared` rather than redefining them** — the mandatory rule for sales and maintenance.
+
+- `src/types/maintenance.ts`
+  - Renderer-side mirror of the maintenance row/payload shapes returned by `electron/main/ipc/maintenance.ipc.ts` (`MaintenanceRequest`, `MaintenanceOperation`, `MaintenanceOperationDetails`, `MaintenanceRequestDetails`, `MaintenanceStatus`, `MaintenanceFilters`, `WarrantyRecord`, `CreateMaintenanceRequestData`, `CreateMaintenanceOperationData`, `CreateWarrantyData`, `DeliverMaintenanceData`), in `snake_case` like the DB rows.
+  - Intentionally duplicated across the process boundary for the same reason as `src/types/sales.ts`.
+  - **Imports `PriceType`, `PaymentMethod` and `Warranty` from `./shared` rather than redefining them** — the mandatory rule for sales and maintenance. `CreateWarrantyData` is derived as `Pick<Warranty, 'durationValue' | 'durationUnit'>` instead of being written out again.
+  - Also exports `toWarranty(record: WarrantyRecord): Warranty` — the one place that converts a `warranties` DB row into the shared `Warranty` shape, so screens can feed it straight to `getWarrantyStatus`/`getWarrantyRemaining` without hand-mapping fields.
 
 - `src/types/models.ts`
   - TypeScript types mirroring the SQLite schema (`schema.sql`) row shapes exactly, in `snake_case`.
@@ -345,7 +485,8 @@ The app includes several page components. Most are currently placeholders.
   - `getItemStatus(item: Item): ItemStatus` — the **mandatory, unified** function for computing item availability. Rule: `quantity === 0` → `'out'`; `quantity <= min_quantity` → `'low'`; otherwise `'available'`. Every screen that shows item status (inventory table, search results, sales item picker, low-stock alerts) must call this instead of hand-rolling the same condition.
 
 - `src/utils/warranty.ts`
-  - **The mandatory, unified reference for any screen that displays a warranty counter** (Sales, and later Maintenance) — no module should hand-roll its own end-date math or remaining-time text.
+  - **The mandatory, unified reference for any screen that displays a warranty counter** — no module should hand-roll its own end-date math or remaining-time text. Its first and only consumer today is `MaintenanceRequestDetailsModal`; the Sales side will use the same two functions when its warranty TODO is done.
+  - **تنبيه**: منطق حساب تاريخ الانتهاء مكرَّر في `computeWarrantyEndDate` داخل `electron/main/ipc/maintenance.ipc.ts` (لأن الـ main process لا يستورد من `src`). أي تعديل هنا يجب أن يقابله تعديل هناك.
   - `getWarrantyStatus(warranty: Warranty): 'active' | 'expired'` — compares the computed end date (`startDate` + `durationValue`/`durationUnit`) against now.
   - `getWarrantyRemaining(warranty: Warranty): string` — ready-to-display Arabic text, e.g. `"باقي 3 أشهر"`, or `"منتهي"` once expired.
 
@@ -356,10 +497,270 @@ The app includes several page components. Most are currently placeholders.
   - `formatDateTime(date)` — date (short format) + `HH:MM` time, for places like last-received timestamps or maintenance operation logs.
   - `formatQuantity(qty: number): string` — rounds to a whole number for display (quantities are always integers, no decimals).
 
+## Sales Module
+The second fully implemented feature module after Inventory. It owns the `invoices`, `invoice_items` and `returns` tables (documented under "Sales Tables" above), and is one of the two required writers of the shared `transactions` ledger.
+
+### `electron/main/ipc/sales.ipc.ts`
+Registered from `ipc/index.ts` via `registerSalesIpc(db)`. Every handler is wrapped in `handleIpc`, so the renderer always receives `IpcResult<T>`.
+
+Type re-use: `PaymentMethod` is re-exported from `transactions.ipc.ts`'s `TransactionPaymentMethod` (one definition of `'cash' | 'visa'` in the main process, never a second copy); `PriceType` (`'wholesale' | 'retail'`) is defined here for the main-process side.
+
+#### **`sales:createInvoice(data: CreateInvoiceData)`** → `InvoiceDetails`
+Input:
+
+| field | type | notes |
+|-------|------|-------|
+| `items` | `CreateInvoiceItemData[]` | each: `{ item_id, quantity, price_type }` — **no `unit_price`**, the server derives it |
+| `payment_method` | `'cash' \| 'visa'` | |
+| `default_price_type` | `'wholesale' \| 'retail'` | نوع الزبون |
+| `discount_amount` | `number?` | fixed amount off the whole invoice, defaults to `0` |
+
+The whole body runs in one `db.transaction(...)`, in this order:
+1. Validates: non-empty `items`; every `quantity` a positive integer; **no duplicate `item_id`**; `discount_amount >= 0` and `<= subtotal`.
+2. Resolves each line's `unit_price` from the live `items` row via `getItemById` (wholesale vs retail per that line's `price_type`), computes `line_total = quantity × unit_price`, then `total_amount = Σ line_total − discount_amount`. All money values pass through a `roundMoney` helper (2 decimals) because the columns are `REAL`.
+3. Inserts the `invoices` row (`invoice_number` from the generator below), then all `invoice_items` rows.
+4. Calls `adjustItemQuantity(db, item_id, -quantity)` per line — this is what rejects an oversell, with an Arabic `BusinessError`.
+5. Calls `recordTransaction(db, 'sale', total_amount, payment_method, invoiceId)`.
+
+Any failure in any step rolls the **entire** operation back: no invoice row, no stock movement, no ledger row. Returns the same `InvoiceDetails` shape as `sales:getInvoiceById`.
+
+#### **`sales:getInvoices(filters?: InvoiceFilters)`** → `Invoice[]`
+Dynamic filtering built the same way as `inventory:getItems` — all of it in SQL, never client-side:
+- `from` / `to` — `date(created_at) >= ?` / `<= ?`, both inclusive, `YYYY-MM-DD`.
+- `search` — `LIKE` on `invoice_number`.
+
+Sorted `created_at DESC, id DESC` (newest first).
+
+#### **`sales:getInvoiceById(id)`** → `InvoiceDetails`
+`{ invoice, items, returns }`:
+- `items: InvoiceItemDetails[]` — the `invoice_items` row **plus** `item_name` (JOIN on `items`) and `returned_quantity` (correlated `SUM` over `returns` for the same invoice + item). `returned_quantity` is what the UI turns into "المتبقي" for the return flow.
+- `returns: ReturnRecordDetails[]` — the `returns` rows plus `item_name`, oldest first.
+- Throws `BusinessError('الفاتورة غير موجودة')` for an unknown id.
+
+#### **`sales:createReturn(invoiceId, items: CreateReturnItemData[])`** → `InvoiceDetails`
+`items` is `{ item_id, quantity }[]`. Also fully inside one `db.transaction(...)`:
+1. Validates: invoice exists; non-empty list; no duplicate `item_id`; each `quantity` a positive integer; each item is actually a line on that invoice; each `quantity <= line.quantity − line.returned_quantity` (message names the item and the exact remaining amount).
+2. Inserts one `returns` row per item, copying `price_type` from the original line.
+3. Calls `adjustItemQuantity(db, item_id, +quantity)` to restock.
+4. Calls `recordTransaction(db, 'return', Σ amount, invoice.payment_method, invoiceId)` — **one** ledger row for the whole return operation, with the **positive** total, and the same payment method the customer originally paid with.
+
+Returns the refreshed `InvoiceDetails` so the modal can re-render updated `returned_quantity` values without a second round trip.
+
+### Design decisions (read before changing anything here)
+- **Invoice number** — `INV-YYYYMMDD-NNNN`, sequential *within the day*, generated by reading the highest existing number for today's prefix and adding 1. It uses `date('now')` (UTC) deliberately, to stay on the same clock as every `created_at DEFAULT (datetime('now'))` in the schema. The `invoices.invoice_number` UNIQUE constraint (already mapped to `رقم الفاتورة مستخدم مسبقًا` in `helpers.ts`) is the real guard; the generator is just the happy path.
+- **Refund amount is proportional to the invoice discount, not the raw price.** Since `discount_amount` lives on the invoice and not on the lines, returning a unit refunds `(line_total / line.quantity) × returned_quantity × (invoice.total_amount / Σ line_total)`. Example: invoice of 80 with a 5 discount (total 75); returning 1 of a 2×20 line refunds `20 × 0.9375 = 18.75`, not 20. Refunding the raw price would leak money whenever a discounted invoice is partially returned.
+- **The same `item_id` may not appear on two lines of one invoice** (`BusinessError`, and the UI merges a re-added item into the existing line instead). Reason: returns are matched back to a line by `item_id`, so two lines for one item would make `returned_quantity` ambiguous. If per-line pricing exceptions for the same item are ever needed, the return matching has to move to `invoice_item_id` first.
+- **`unit_price` is always derived server-side** from the current `items` row, never trusted from the renderer.
+- **`created_by` is `NULL` on both `invoices` and `returns`.** كان السبب أن جلسة الدخول لا تحمل `id` المستخدم — **هذا السبب لم يعد قائماً**: إصلاح ثغرة المصادقة (2026-07-27) أعاد `id` و`username` إلى `AuthUser`، فصار المعرّف متاحاً في الواجهة. المتبقي فقط تمريره في حمولات الإنشاء (`CreateInvoiceData` وأخواتها) وكتابته بدل `NULL`. ينطبق نفس الشيء على `returns.created_by` و`maintenance_requests.created_by`.
+- **`invoice_items.discount_amount` is written as `0` and never read back into any UI.** The column exists in the schema for a per-line discount, but today only the invoice-level discount is exposed. If a per-line discount is added later, it has to be subtracted in `line_total` **and** the refund formula above has to keep working (it already does, since it divides `line_total` by quantity).
+- **No cash math anywhere in this module.** Totals shown on screen are per-invoice only; anything resembling a daily/period cash figure is the daily cash module's job, computed from `transactions`.
+
+### `src/pages/Sales/`
+`Sales.tsx` is the route component for `/sales`. It renders a two-tab shell (`بيع جديد` / `الفواتير`) instead of a second route, because the router exposes a single `/sales` path. It also holds an `invoicesReloadToken` counter that `NewSale` bumps after every successful sale, so the invoices tab is up to date when the user switches to it — the same `reloadToken` pattern `Inventory.tsx` uses.
+
+- `src/pages/Sales/components/NewSale.tsx` / `.css`
+  - The create-an-invoice screen (the "cart").
+  - **Adding items, two ways**: a shared `ItemPicker` (name search) and a barcode field whose `onKeyDown` intercepts `Enter`, calls `inventory:getItemByBarcode`, and adds the match — same USB-HID-scanner assumption as `ItemFormModal`. Adding an item that's already in the cart increments its quantity instead of opening a second line (mirrors the backend's no-duplicates rule). Adding an item with `quantity === 0`, or incrementing past the available stock, is refused with an error toast.
+  - **`PriceType`**: one invoice-level toggle (نوع الزبون: جملة/مفرد) that also rewrites every existing line, plus a per-line toggle that acts as a manual exception afterwards — matching `invoices.default_price_type` vs `invoice_items.price_type` in the schema.
+  - Each line shows the item's status badge (`getItemStatus` + local `STATUS_LABEL`/`STATUS_VARIANT` maps, exactly like `Inventory.tsx`), available quantity, unit price, an editable quantity input capped at stock, and the line total.
+  - Footer: `PaymentMethod` toggle (كاش/فيزا), subtotal, discount input, and the final total — all money through `formatCurrency`.
+  - **Validation before the IPC call** (same rules the backend enforces, so the user gets them without a round trip): at least one line; every quantity a positive integer within stock; discount `>= 0` and `<= subtotal`. Errors render in an inline banner above the actions.
+  - On success: a toast with the new `invoice_number`, the cart resets, and the parent's `onInvoiceCreated()` fires. On failure the backend's Arabic message shows in the same inline banner and the cart is left untouched.
+
+- `src/pages/Sales/components/InvoicesList.tsx` / `.css`
+  - The invoices tab: a shared `SearchInput` (debounced, by invoice number) + `from`/`to` date inputs + a "مسح التاريخ" reset button. Every filter change re-triggers `sales:getInvoices` — filtering is server-side, nothing is filtered in the component.
+  - Table columns: invoice number, `formatDateTime(created_at)`, price type, payment method (as a `Badge`), discount, total, and a "تفاصيل" button that opens `InvoiceDetailsModal`.
+  - Shows "جارٍ التحميل..." / "لا يوجد نتائج" states like the inventory table; fetch failures go through `useToast().showError`.
+  - Keeps its own `localReloadToken` (bumped after a successful return) in addition to the `reloadToken` prop from `Sales.tsx` (bumped after a sale), so both events refresh the list.
+
+- `src/pages/Sales/components/InvoiceDetailsModal.tsx` / `.css`
+  - Built on the shared `Modal`. Driven by an `invoiceId: number | null` prop (`null` = closed); it fetches `sales:getInvoiceById` whenever that id changes.
+  - Header block: date, price type, payment method badge, discount, total. Then each line as a compact card (name, line total, `quantity × unit_price · نوع السعر`, and `مرتجع: N` when some of it was already returned) — a card list rather than a table because the shared `Modal` is `min(480px, 90vw)` wide.
+  - **Return flow**: every line has a "كمية الإرجاع" input capped at its remaining quantity (disabled once fully returned). "إرجاع" validates locally, then opens the shared `ConfirmDialog`; only on confirm does it call `sales:createReturn`. The response replaces the modal's state in place, so the updated `returned_quantity` and the new مرتجعات rows appear immediately, and `onReturned()` tells the list to reload and shows the success toast.
+  - A previous returns log renders under the lines when `details.returns` is non-empty.
+
+### Warranty — deliberately not implemented (TODO)
+The `warranties` table exists in the schema and `src/utils/warranty.ts` + `src/types/shared.ts`'s `Warranty` are ready, but **no warranty is created or displayed by the Sales module yet**. Two `TODO` comments mark the exact insertion points for whoever finishes it (Maintenance shares the same table through `source_type`):
+
+| location | what goes there |
+|----------|-----------------|
+| `electron/main/ipc/sales.ipc.ts`, inside `createInvoice`'s transaction, right after the `invoice_items` insert loop | one `warranties` row per covered line: `source_type = 'sale'`, `invoice_item_id = <the inserted line id>`, `duration_value`/`duration_unit` from the UI, and the precomputed `end_date`. The insert must stay **inside** the same `db.transaction(...)` so a failed sale can't leave orphan warranties. |
+| `src/pages/Sales/components/InvoiceDetailsModal.tsx`, above the `invoice-details__lines` block | per-line warranty display, using `getWarrantyStatus` / `getWarrantyRemaining` from `src/utils/warranty.ts` (never hand-rolled date math). Entering a warranty at sale time additionally needs fields in `NewSale.tsx` and a `warranty?: Warranty` on `CreateInvoiceItemData` in both `electron/main/ipc/sales.ipc.ts` and `src/types/sales.ts`. |
+
+> ⚠️ **هذا الـ TODO ما زال مفتوحاً ولم تُنجزه وحدة الصيانة.** وحدة الصيانة بنت مسار ضمان خاصاً بها عبر `warranties.maintenance_request_id`، وهو **منفصل تماماً** عن مسار `invoice_item_id` الموصوف في الجدول أعلاه. لا تفترض أن وجود ضمان شغّال في شاشة الصيانة يعني أن ضمان المبيعات صار جاهزاً — راجع القسم الفرعي **"Warranty — أول تطبيق فعلي، ومستقل عن TODO المبيعات"** داخل قسم Maintenance Module، فيه جدول مقارنة صريح بين المسارين.
+
+## Maintenance Module
+The third fully implemented feature module, after Inventory and Sales. It owns the `maintenance_requests` and `maintenance_operations` tables (documented under "Maintenance Tables" above), is the **first module to actually write and display a warranty**, and is the second required writer of the shared `transactions` ledger.
+
+### `electron/main/ipc/maintenance.ipc.ts`
+Registered from `ipc/index.ts` via `registerMaintenanceIpc(db)`. Every handler is wrapped in `handleIpc`, so the renderer always receives `IpcResult<T>`.
+
+Type re-use: `PaymentMethod` is re-exported from `transactions.ipc.ts`'s `TransactionPaymentMethod` (one definition of `'cash' | 'visa'` in the main process); `PriceType` (`'wholesale' | 'retail'`) is defined here for the main-process side, exactly as `sales.ipc.ts` does.
+
+**Payload-shape convention** (same rule as Sales): a channel takes positional arguments when it has two or fewer, and a single `data` object when it carries more — `sales:createInvoice(data)` vs `sales:createReturn(invoiceId, items)`. Hence `createRequest(data)`, `addOperation(requestId, data)`, `markDelivered(requestId, data)`. All object fields are `snake_case` like the DB rows, except the warranty sub-object which is `camelCase` because it mirrors `Warranty` in `src/types/shared.ts`.
+
+**كل قناة كتابة تُرجع `MaintenanceRequestDetails` كاملة ومحدَّثة** (وليس الصف المُعدَّل فقط)، فالمودال يعيد الرسم فوراً بدون طلب ثانٍ — نفس ما يفعله `sales:createReturn`.
+
+#### **`maintenance:createRequest(data: CreateMaintenanceRequestData)`** → `MaintenanceRequestDetails`
+Input:
+
+| field | type | notes |
+|-------|------|-------|
+| `device_name` | `string` | الحقل الإلزامي الوحيد — يُرفض إذا كان فارغاً أو مسافات فقط |
+| `customer_name` | `string?` | يُخزَّن `NULL` إذا كان فارغاً |
+| `customer_phone` | `string?` | يُخزَّن `NULL` إذا كان فارغاً |
+| `issue_description` | `string?` | وصف العطل |
+| `min_price` | `number?` | الحد الأدنى، افتراضياً `0`، يجب أن يكون `>= 0` |
+| `price_type` | `'wholesale' \| 'retail'?` | افتراضياً `'retail'` |
+
+ينشئ الصف بحالة `'in_progress'` و`received_at = datetime('now')`. **لا يلمس `transactions` ولا `items` إطلاقاً** — الاستلام ليس عملية مالية ولا حركة مخزون. لا يحتاج `db.transaction(...)` لأنه `INSERT` واحد.
+
+#### **`maintenance:getRequests(filters?: MaintenanceFilters)`** → `MaintenanceRequest[]`
+Dynamic filtering built the same way as `inventory:getItems` — all of it in SQL, never client-side:
+- `status` — exact match on `status`.
+- `search` — `LIKE` on `customer_name` **أو** `customer_phone` **أو** `device_name` (البحث الواحد يغطي الثلاثة).
+
+Sorted `received_at DESC, id DESC` (newest first).
+
+#### **`maintenance:getRequestById(id)`** → `MaintenanceRequestDetails`
+`{ request, operations, warranty }`:
+- `operations: MaintenanceOperationDetails[]` — صفوف `maintenance_operations` **مع** `item_name` عبر `LEFT JOIN` على `items` (يبقى `null` للعمليات بلا قطعة غيار)، مرتبة من الأقدم للأحدث.
+- `warranty: WarrantyRecord | null` — أحدث ضمان `source_type='maintenance'` مربوط بهذا الطلب.
+- Throws `BusinessError('طلب الصيانة غير موجود')` for an unknown id.
+
+#### **`maintenance:addOperation(requestId, data: CreateMaintenanceOperationData)`** → `MaintenanceRequestDetails`
+`data` is `{ description, price?, notes?, linked_item_id?, linked_item_quantity? }`. Fully inside one `db.transaction(...)`:
+1. يرفض الإضافة إذا كان الطلب `delivered`، ويرفض وصفاً فارغاً.
+2. **مع قطعة غيار** (`linked_item_id`): الكمية افتراضياً `1` ويجب أن تكون عدداً صحيحاً موجباً؛ يُقرأ الصنف عبر `getItemById`؛ وإذا لم تُرسل `price` تُشتق من `wholesale_price`/`retail_price` حسب `price_type` **الخاص بالطلب** مضروبة بالكمية.
+3. **بلا قطعة غيار**: `price` إلزامية (`BusinessError` بدونها) — لا يوجد ما يُشتق منه السعر.
+4. `adjustItemQuantity(db, linked_item_id, -quantity)` — هذا ما يمنع استهلاك قطعة غير متوفرة، برسالة عربية من وحدة المخزون.
+5. يُدرج صف العملية، ثم يعيد حالة الطلب إلى `'in_progress'` إذا كانت `repaired` أو `failed`.
+
+أي فشل في أي خطوة يُرجِع **العملية كاملة**: لا صف عملية، ولا حركة مخزون. **ولا يلمس `transactions` إطلاقاً.**
+
+#### **`maintenance:updateStatus(requestId, status)`** → `MaintenanceRequestDetails`
+قناة صغيرة أُضيفت لأن حالتَي `repaired` و`failed` لا يمكن الوصول إليهما بغير ذلك (`createRequest` تنشئ `in_progress` و`markDelivered` تنتقل إلى `delivered` مباشرة). ترفض تغيير حالة طلب مُسلَّم، وترفض `'delivered'` صراحةً برسالة `التسليم بيتم من زر "تم التسليم" مش من تغيير الحالة` — حتى لا يوجد مسار ثانٍ يقفل الطلب دون كتابة صف الدفتر.
+
+#### **`maintenance:markDelivered(requestId, data: DeliverMaintenanceData)`** → `MaintenanceRequestDetails`
+`data` is `{ final_amount, payment_method, warranty? }` حيث `warranty` هي `{ durationValue, durationUnit }`. Fully inside one `db.transaction(...)`:
+1. يرفض طلباً مُسلَّماً مسبقاً؛ يتحقق أن `final_amount` رقم `>= 0`.
+2. **فحص الحد الأدنى**: يرفض `final_amount < min_price` برسالة تذكر الرقم — **إلا إذا كانت الحالة `failed`**، فالجهاز يعود للزبون بلا تصليح ولا التزام بالحد الأدنى (تسليم بصفر مسموح).
+3. يتحقق من الضمان قبل أي كتابة: `durationValue` عدد صحيح موجب و`durationUnit` من `day|week|month|year`.
+4. يُحدِّث الطلب: `status='delivered'`, `payment_method`, `total_amount = final_amount`, `delivered_at = datetime('now')`.
+5. يُدرج صف `warranties` إذا أُرسل ضمان (`source_type='maintenance'`, `maintenance_request_id`, `start_date = date('now')`, و`end_date` محسوبة).
+6. `recordTransaction(db, 'maintenance_delivery', final_amount, payment_method, requestId)`.
+
+أي فشل في أي خطوة يُرجِع كل شيء: لا تغيير حالة، لا ضمان، لا صف دفتر.
+
+### دورة حياة الطلب — القيم الأربع الفعلية للحالة
+قيم `maintenance_requests.status` الأربع هي **بالضبط** ما يسمح به قيد `CHECK` في المخطط (لم تُضَف ولم تُحذَف أي قيمة):
+
+| القيمة في قاعدة البيانات | النص المعروض | `BadgeVariant` | من ينقل الطلب إليها ومتى |
+|---|---|---|---|
+| `in_progress` | قيد التصليح | `warning` | **تلقائياً عند الاستلام** (`createRequest` تكتبها صراحةً، وهي أيضاً `DEFAULT` المخطط). وتلقائياً كذلك من `addOperation` إذا كان الطلب `repaired` أو `failed` — أي عملية جديدة تعني أن الشغل استُؤنف. |
+| `repaired` | جاهز للتسليم | `success` | **يدوياً فقط** عبر `maintenance:updateStatus`. لا شيء ينقل الطلب إليها تلقائياً — إضافة عملية لا تعني أن الجهاز جهز، الموظف وحده يقرر ذلك. |
+| `failed` | تعذّر التصليح | `danger` | **يدوياً فقط** عبر `maintenance:updateStatus`. لها أثر حقيقي: الطلب `failed` معفي من فحص الحد الأدنى عند التسليم. |
+| `delivered` | مُسلَّم | `neutral` | **حصرياً** عبر `maintenance:markDelivered`. `updateStatus` ترفض هذه القيمة صراحةً برسالة `التسليم بيتم من زر "تم التسليم" مش من تغيير الحالة`، حتى لا يوجد مسار ثانٍ يقفل الطلب دون كتابة صف الدفتر. حالة نهائية: بعدها تُرفض العمليات الجديدة وتغيير الحالة والتسليم مرة ثانية. |
+
+**الانتقال إلى `repaired` و`failed` يدوي بالكامل، وله زر مخصص في الواجهة.** `MaintenanceRequestDetailsModal` يعرض كتلة `تغيير الحالة` مستقلة تماماً عن زر "إضافة عملية" وزر "تم التسليم"، فيها زر لكل قيمة في `MANUAL_STATUS_OPTIONS` (`in_progress`, `repaired`, `failed` — `delivered` مستثناة عمداً). زر الحالة الحالية معطَّل ومميَّز بصرياً، والكتلة كلها تختفي بعد التسليم. هذا محقَّق بالاختبار الفعلي على الواجهة، لا بالباك اند وحده.
+
+### Design decisions (read before changing anything here)
+
+| القرار | السبب |
+|---|---|
+| **`recordTransaction` بدل `INSERT` مباشر** | قيد إلزامي بلا استثناء — الشرح الكامل تحت الجدول. |
+| **صف الدفتر عند التسليم فقط** | الاستلام حركة عهدة لا حركة نقد، والتصليح لم يُقبض بعد. `createRequest` و`addOperation` لا يذكران `transactions` في سطر واحد من كودهما. |
+| **لم تُضَف حالة `'received'` منفصلة** | المخطط يعرّف أربع قيم بقيد `CHECK`، وإضافة قيمة خامسة في SQLite تتطلب إعادة بناء الجدول بالكامل (إنشاء → نسخ → حذف → إعادة تسمية) — أثقل وأخطر من أن يُنفَّذ لأجل تسمية. البديل المطبَّق: لحظة الاستلام مسجَّلة في `received_at`، والطلب يبدأ `in_progress`، والحالة الرابعة المعروضة هي `failed` وهي حالة حقيقية مفيدة كانت موجودة أصلاً. **قرار واعٍ لا سهو** — إذا أراد الفريق الفصل لاحقاً فالتكلفة معروفة وموثّقة. |
+| **`price_type` يحكم التسعير و`min_price` هو الحد الصارم** | يعملان معاً: `price_type` يحدد من أي عمود سعر في `items` تُشتق تكلفة قطع الغيار (تماماً كما تشتق المبيعات `unit_price`)، وهذه التكاليف تبني المبلغ المقترح عند التسليم؛ و`min_price` هو الأرضية التي يرفض الباك اند النزول تحتها. فـ `PriceType` هنا ليس مفتاح جملة/مفرد للفاتورة كما في المبيعات، بل مُدخَل تسعير لقطع الغيار — **نفس النوع، دور مختلف، وهذا مقصود**. |
+| **استثناء `failed` من الحد الأدنى** | الجهاز يعود للزبون بلا تصليح، فلا معنى لإلزامه بحد أدنى اتُّفق عليه مقابل تصليح لم يحدث. تسليم بصفر مسموح في هذه الحالة وحدها. |
+| **تكلفة قطعة الغيار تُشتق في السيرفر** | نفس قاعدة `unit_price` في المبيعات — لا تُصدَّق قيمة قادمة من الواجهة. الواجهة تعرض القيمة المشتقّة وتسمح بتعديلها يدوياً، لكن ترك الحقل فارغاً يعني "احسبها أنت" ولا يعني صفراً. |
+| **يجوز تكرار نفس الصنف على أكثر من عملية** | بعكس منع التكرار في `invoice_items` — المنع هناك سببه مطابقة المرتجعات بـ `item_id`، ولا مرتجعات في الصيانة. |
+| **حساب `end_date` مكرَّر في الـ main process** | `computeWarrantyEndDate` بنفس منطق `src/utils/warranty.ts` حرفياً (`setMonth`/`setFullYear` لا ضرب بعدد أيام تقريبي). التكرار مقصود لنفس سبب تكرار الأنواع: `src` و`electron` مشروعان منفصلان. **أي تعديل على منطق المدة يجب أن يقع في المكانين.** |
+| **لم يُلمَس `helpers.ts`** | القاعدة تقول: أي قيد `UNIQUE` جديد يُضاف لخريطة الرسائل العربية. وحدة الصيانة **لم تُضِف أي قيد `UNIQUE`** — لا رقم طلب متسلسل (بعكس `invoices.invoice_number`)، والأعمدة الثلاثة المضافة بلا تفرّد. فلا يوجد ما يُسجَّل، وعدم التعديل هنا التزام بالقاعدة لا تجاهل لها. |
+| **`created_by` يبقى `NULL`** | لنفس سبب `invoices.created_by` بالضبط: جلسة الدخول لا تحمل `id` المستخدم. |
+| **لا حساب مجاميع نقدية إطلاقاً** | المبالغ المعروضة لكل طلب على حدة؛ أي رقم يومي أو دوري هو شغل وحدة الجرد اليومي من `transactions`. |
+
+**تفصيل قرار `recordTransaction`:** `ipcMain.handle` callback لا يمكن استدعاؤه من وحدة أخرى في الـ main process، ولو أمكن لكان سيُنفَّذ ويُثبَّت (commit) في معاملة منفصلة عن معاملة التسليم. استدعاء الدالة المصدَّرة مباشرة يجعل صف الدفتر يقع **داخل نفس `db.transaction(...)`** مع تحديث الطلب وإدراج الضمان، فيصير الثلاثة ذرّة واحدة: إما تنجح كلها أو لا يبقى أثر لأي منها. ولو كتبت كل وحدة `INSERT` خاصاً بها لصار لجدول الدفتر أكثر من نقطة كتابة، وأول اختلاف بينها (عمود جديد، تقريب مختلف، شرط منسي) يعني انفصالاً صامتاً عن الجرد اليومي. نفس السبب حرفياً الذي جعل المبيعات تستدعيها.
+
+### Warranty — أول تطبيق فعلي، ومستقل عن TODO المبيعات
+هذه الوحدة هي **أول من يكتب ويعرض ضماناً فعلياً** في المشروع: `src/utils/warranty.ts` و`Warranty` في `src/types/shared.ts` كانا جاهزين منذ يوم المبيعات لكن بلا مستهلك.
+
+**الفصل بين المسارين — اقرأ هذا قبل أي دمج مستقبلي:**
+
+| | ضمان الصيانة (منجَز) | ضمان المبيعات (TODO مفتوح) |
+|---|---|---|
+| عمود الربط | `warranties.maintenance_request_id` | `warranties.invoice_item_id` |
+| `source_type` | `'maintenance'` | `'sale'` |
+| وحدة الربط | الطلب ككل | بند فاتورة واحد |
+| نقطة الإدخال | مودال "تم التسليم" | غير موجودة بعد |
+| الحالة | يعمل ويُعرض | لم يُكتب منه سطر |
+
+المساران **لا يتقاطعان في أي عمود ولا في أي دالة**. تنفيذ ضمان المبيعات لاحقاً لا يتطلب تعديل أي شيء في وحدة الصيانة، والعكس صحيح. الجدول مشترك، لكن `source_type` وعمود الربط يفصلان الصفوف فصلاً تاماً — ولهذا استعلام `getRequestDetails` يقيّد بـ `source_type='maintenance' AND maintenance_request_id = ?` معاً وليس بأحدهما.
+
+**دمج المسارين ليس مطلوباً ولم يُطلب.** إذا قرر الفريق لاحقاً توحيد عرض الضمانات في شاشة واحدة، فالمكان الطبيعي هو دالة قراءة مشتركة تُميّز بـ `source_type`، لا تغيير في أي من المسارين.
+
+نقطتا الإدخال المطلوبتان لإنجاز ضمان المبيعات موثّقتان في جدول **"Warranty — deliberately not implemented (TODO)"** في نهاية قسم Sales Module. وحدة الصيانة أثبتت أن مسار الكتابة والعرض في جدول `warranties` سليم من طرف لطرف، لكنها **لم تنجز أي جزء من ذلك الـ TODO**.
+
+### `src/pages/Maintenance/`
+`Maintenance.tsx` هي مكوّن المسار `/maintenance`. تعرض غلافاً بتبويبين (`استلام جهاز` / `طلبات الصيانة`) بدل مسار ثانٍ، لأن الراوتر يعرّف مساراً واحداً للصيانة — نفس بنية `Sales.tsx` تماماً. تحتفظ بعدّاد `requestsReloadToken` يزيد بعد كل استلام ناجح، **وتبدّل التبويب تلقائياً إلى قائمة الطلبات** بعد الاستلام حتى يرى الموظف الطلب الذي أنشأه للتو. التبويب الافتراضي عند فتح الشاشة هو قائمة الطلبات (وليس الاستلام)، لأن متابعة الأجهزة الموجودة أكثر تكراراً من استلام جهاز جديد.
+
+- `src/pages/Maintenance/status.ts`
+  - خرائط العرض الخاصة بالوحدة في ملف واحد، لأن القائمة والتفاصيل ومودال التسليم تعرض نفس القيم: `STATUS_LABEL`, `STATUS_VARIANT` (تحويل حالة الصيانة إلى `BadgeVariant`), `STATUS_OPTIONS` (جاهزة لـ `StatusFilterSelect`), `MANUAL_STATUS_OPTIONS`, `PRICE_TYPE_LABEL`, `PAYMENT_METHOD_LABEL`, `WARRANTY_UNIT_LABEL`.
+  - `MANUAL_STATUS_OPTIONS` تستثني `'delivered'` عمداً — التسليم له مساره الخاص لأنه يلمس المبلغ والدفع وسجل `transactions`.
+  - `Badge` نفسه يبقى عاماً بلا أي معرفة بحالات الصيانة، تماماً كما ينص قسم Shared Components.
+
+- `src/pages/Maintenance/components/NewMaintenanceRequest.tsx` / `.css`
+  - نموذج استلام الجهاز: اسم الزبون، الهاتف، الجهاز (إلزامي، `autoFocus`)، الحد الأدنى للسعر، مبدّل نوع السعر (جملة/مفرد بنفس شكل مبدّل `NewSale`)، ووصف العطل في `textarea` بعرض كامل.
+  - تحت كل من الحد الأدنى ونوع السعر سطر تلميح يشرح أثره الفعلي (المبلغ لا ينزل تحته / منه تُحسب تكلفة قطع الغيار) — لأن أثر الحقلين يظهر لاحقاً في شاشة أخرى.
+  - **Validation** (client-side, `noValidate` فلا تظهر فقاعات المتصفح الإنجليزية): اسم الجهاز مطلوب؛ الحد الأدنى إن كُتب فرقم `>= 0`. الأخطاء تظهر أسفل حقولها بالعربي.
+  - عند النجاح: توست باسم الجهاز، تفريغ الحقول، ثم `onRequestCreated()`. عند الفشل: رسالة الباك اند العربية في شريط `submitError` والحقول تبقى كما هي.
+
+- `src/pages/Maintenance/components/MaintenanceRequests.tsx` / `.css`
+  - تبويب الطلبات: `SearchInput` (مؤجَّل، يبحث في اسم الزبون أو رقمه أو الجهاز) + `StatusFilterSelect` (بـ `allLabel="كل الحالات"`). كل تغيير فلتر يعيد استدعاء `maintenance:getRequests` — **الفلترة كلها في السيرفر**، لا شيء يُفلتر في المكوّن.
+  - أعمدة الجدول: الجهاز، الزبون (`'غير معروف'` عند الفراغ)، الهاتف، تاريخ الاستلام (`formatDateTime`)، الحالة كـ `Badge`، المبلغ، طريقة الدفع، وزر "تفاصيل".
+  - المبلغ وطريقة الدفع يظهران `—` قبل التسليم — لأنهما فعلاً غير موجودين في قاعدة البيانات قبلها، لا لأنهما مخفيان.
+  - يحتفظ بـ `localReloadToken` (يزيد بعد أي تعديل من مودال التفاصيل) إضافة إلى `reloadToken` القادم من `Maintenance.tsx` (بعد الاستلام)، فالحدثان يحدّثان القائمة — نفس نمط `InvoicesList`.
+
+- `src/pages/Maintenance/components/MaintenanceRequestDetailsModal.tsx` / `.css`
+  - مبني على `Modal` المشترك، مقاد بـ `requestId: number | null` (`null` = مغلق) ويجلب `maintenance:getRequestById` عند تغيّره.
+  - كتلة معلومات: الزبون، الهاتف، تاريخ الاستلام، الحالة (Badge)، نوع السعر، الحد الأدنى — وعند التسليم تُضاف تاريخ التسليم وطريقة الدفع والمبلغ المدفوع.
+  - وصف العطل في كتلة منفصلة إذا كان مسجَّلاً.
+  - **تغيير الحالة**: أزرار `MANUAL_STATUS_OPTIONS` (الحالة الحالية معطّلة ومميّزة)، تختفي كلها بعد التسليم.
+  - **سجل العمليات**: بطاقة لكل عملية بالوصف والتكلفة و`formatDateTime(created_at)` واسم قطعة الغيار وكميتها إن وُجدت والملاحظات، يتبعها صف "مجموع العمليات". بطاقات لا جدول، لنفس سبب `InvoiceDetailsModal`: عرض `Modal` المشترك `min(480px, 90vw)`.
+  - **الضمان**: يُعرض عبر `getWarrantyStatus` (Badge ساري/منتهي) و`getWarrantyRemaining` (النص العربي الجاهز) و`formatDate` للتاريخين — بلا أي حساب تواريخ محلي. التحويل من صف قاعدة البيانات إلى شكل `Warranty` المشترك يمر عبر `toWarranty()` من `src/types/maintenance.ts`.
+  - كل عملية ناجحة تستبدل حالة المودال بالـ `MaintenanceRequestDetails` العائدة من الباك اند وتستدعي `onChanged()` لتحديث القائمة خلفه.
+
+- `src/pages/Maintenance/components/AddOperationModal.tsx` / `.css`
+  - مودال صغير فوق مودال التفاصيل (التداخل يعمل لأن `Modal` يرسم عبر portal، تماماً كما يُستخدم `ConfirmDialog` داخل `InvoiceDetailsModal`).
+  - الحقول: وصف العملية، `ItemPicker` اختياري لقطعة غيار، التكلفة، وملاحظات.
+  - عند اختيار قطعة تظهر بطاقتها: `Badge` حالة المخزون (`getItemStatus` + نفس خرائط `STATUS_LABEL`/`STATUS_VARIANT` المستخدمة في `Inventory.tsx` و`NewSale.tsx`)، الكمية المتوفرة، السعر حسب نوع سعر الطلب، وحقل الكمية المستخدمة.
+  - **التكلفة تُعبَّأ تلقائياً** من سعر القطعة × الكمية وتُحدَّث مع تغيّر الكمية، إلا إذا عدّلها المستخدم يدوياً (`costEdited`) فلا يُدهس ما كتبه. ترك الحقل فارغاً مع وجود قطعة يعني أن الباك اند هو من يشتق السعر.
+  - **Validation**: الوصف مطلوب؛ مع قطعة → كمية صحيحة موجبة ضمن المتوفر؛ بلا قطعة → التكلفة مطلوبة؛ والتكلفة إن كُتبت فرقم `>= 0`. نفس قواعد الباك اند تماماً.
+
+- `src/pages/Maintenance/components/DeliverRequestModal.tsx` / `.css`
+  - **المكان الوحيد في كل الواجهة الذي يؤدي إلى كتابة صف في `transactions` من جهة الصيانة.**
+  - يعرض ملخصاً (الجهاز، مجموع العمليات، الحد الأدنى)، ثم المبلغ النهائي **مُعبَّأً مسبقاً** بـ `max(مجموع العمليات, min_price)`، ومبدّل طريقة الدفع (كاش/فيزا)، وحقول ضمان اختيارية (صندوق تفعيل + المدة + الوحدة) مع تلميح "يبدأ من تاريخ التسليم".
+  - القيمة المقترحة تُقرأ **مرة واحدة عند الفتح فقط** (`isOpen` وحدها في اعتماديات التأثير) حتى لا تدهس مبلغاً كتبه المستخدم.
+  - **Validation** تعكس الباك اند حرفياً، بما فيها إعفاء الطلب `failed` من فحص الحد الأدنى.
+  - بعد اجتياز الفحص يفتح `ConfirmDialog` المشترك برسالة تذكر المبلغ وطريقة الدفع وتنبّه أن الطلب يُقفل نهائياً — **ولا يُستدعى `maintenance:markDelivered` إلا بعد التأكيد**، لأن العملية لا رجعة فيها.
+
+### Test coverage
+**`e2e-temp.cjs` (جذر المشروع) — اختبار E2E على التطبيق الحقيقي.** يشغّل نافذة Electron فعلية بنفس `out/preload/index.js` و`out/renderer/index.html` المبنيين، وبنفس `runMigrations`/`registerIpcHandlers` من الكود المصدري، على قاعدة بيانات ملف مؤقتة جديدة (لا يلمس `shop.db`). يقود الواجهة بالضغط على الأزرار والكتابة في الحقول عبر `executeJavaScript`، فيغطي السلسلة كاملة: DOM → React → `window.api` → preload → `ipcMain` → SQLite.
+
+التشغيل (بعد `npm run build`): `./node_modules/.bin/electron ./e2e-temp.cjs` — النتيجة الحالية **41/41 ناجح**.
+
+الملف مقسوم لمرحلتين: **المرحلة 1 للمصادقة** (regression test لثغرة تجاوز المصادقة — انظر Security incident في Important Notes)، و**المرحلة 2 لموديول الصيانة**.
+
+المسار المغطّى في مرحلة الصيانة: تسجيل دخول → استلام جهاز → فتح التفاصيل → إضافة عملية بقطعة غيار عبر `ItemPicker` → نقل يدوي إلى `repaired` → محاولة تسليم مرفوضة تحت الحد الأدنى → تسليم بـ 450 فيزا مع ضمان 3 شهور بعد `ConfirmDialog`.
+
+أهم ما أثبته على الواجهة نفسها لا على الباك اند وحده: **خصم كمية قطعة الغيار فعلياً من `items` (5 → 3)**؛ اشتقاق التكلفة من `price_type` وتحديثها مع الكمية (200 → 400)؛ **عدم كتابة أي صف `transactions` عند الاستلام ولا عند إضافة العملية ولا بعد الرفض ولا قبل تأكيد `ConfirmDialog`**، ثم صف واحد بالضبط بعد التأكيد بالنوع والمبلغ وطريقة الدفع والمرجع الصحيحة؛ ظهور نص الضمان المولَّد من `getWarrantyStatus`/`getWarrantyRemaining` في DOM فعلياً (`ضمان ساري` و`باقي 3 أشهر`)؛ ووجود زر `جاهز للتسليم` كعنصر مستقل، واختفاء أزرار التعديل كلها بعد التسليم.
+
+**اختبارات إضافية على مستوى الوحدة** (بتشغيل الـ handlers الفعلية مُجمَّعة مع `ipcMain` وهمي، لا بإعادة كتابة منطقها) غطّت ما يصعب الوصول إليه من الواجهة: تراجع كامل (rollback) عند فشل خصم قطعة غير متوفرة — لا صف عملية ولا حركة مخزون؛ رفض التسليم مرتين؛ رفض إضافة عملية بعد التسليم؛ رفض `updateStatus` لقيمة `delivered`؛ إعفاء الطلب `failed` من الحد الأدنى؛ وصحة حساب تاريخ انتهاء الضمان. كما جرى التحقق من أن مايغريشن الأعمدة يعمل على قاعدة بيانات قديمة، وأنه قابل لإعادة التشغيل بأمان، وأن الصفوف الموجودة تنجو بقيم `DEFAULT`.
+
 ## Project Behavior and Flow
 1. Electron starts and opens the main window.
-2. The main process initializes the SQLite database and applies schema migrations.
-3. IPC handlers are registered for auth and settings operations.
+2. The main process initializes the SQLite database, applies the `schema.sql` migrations, then runs the additive-column step (`addMissingColumns`) so an existing database picks up columns added to tables it already has.
+3. IPC handlers are registered for auth, settings, transactions, inventory, sales, and maintenance operations.
 4. The main window loads the React renderer.
 5. The renderer app provides login flow and protected routes.
 6. `window.api` is the renderer-safe interface for invoking IPC methods.
@@ -373,14 +774,38 @@ The app includes several page components. Most are currently placeholders.
 - `electron-builder` for packaging the app.
 
 ## Important Notes
-- Authentication is local and stored in SQLite.
-- Default admin user is seeded on first run: `admin` / `admin123`.
-- Most feature pages (`Dashboard`, `Sales`, `Maintenance`, `Reports`, `DailyCash`) are placeholders, meaning the project is scaffolded and ready for future feature implementation. `Inventory` is the first real, IPC-wired feature screen (list/filter/search only for now — create/edit is still a placeholder modal).
+- Authentication is local and stored in SQLite. الدخول يتطلب **اسم مستخدم وكلمة سر**، ويُتحقق منهما مقابل جدول `users` عبر bcrypt.
+- `migrate.ts` seeds a default `admin` / `admin123` row into the `users` table on first run — وهذه هي بيانات الدخول الفعلية للتطبيق.
+
+### 🔐 Security incident — تجاوز مصادقة كامل (اكتُشف وأُصلح 2026-07-27)
+**لا تحذف هذا القسم.** موثَّق عمداً حتى يعرف أي مطوّر لاحق أن `auth.ipc.ts` ملف يستاهل مراجعة أمنية دورية، وأن هذا النوع من "الاختصارات المؤقتة" حصل فعلاً في هذا المشروع.
+
+| | |
+|---|---|
+| **الثغرة** | `auth.ipc.ts` كان يقارن كلمة السر المُدخلة بثابت مكتوب بالكود `const LOGIN_PASSWORD = '123'`، ويُرجع مستخدماً ملفَّقاً `{ full_name: 'الإدارة' }`. جدول `users` و`password_hash` و bcrypt لم تكن مستخدمة في مسار الدخول إطلاقاً. |
+| **الأثر** | أي شخص يعرف/يخمّن `123` يدخل النظام كاملاً. كلمة سر المدير الحقيقية المخزَّنة مهشَّرة في `users` كانت بلا أي أثر — تغييرها لا يغيّر شيئاً. |
+| **متى دخلت** | **ليست موجودة في أول commit.** النسخة الأصلية `a8aed8b` (2026-07-26) كانت تنفّذ التحقق الصحيح: `SELECT ... FROM users WHERE username = ?` + فحص `is_active` + `bcrypt.compareSync`، وتُرجع `{ id, username, full_name }`. الـ commit `da6e9ba` (2026-07-27، "Add inventory management feature with shared UI kit and IPC backend"، المدموج عبر PR #1) **حذف كل ذلك** واستبدله بالثابت. `git blame` يُظهر السطور المسؤولة بوضوح. |
+| **كيف اكتُشفت** | صدفة، أثناء كتابة اختبار E2E لموديول الصيانة: فشل الدخول بـ `admin/admin123` الموثَّقة في هذا الملف، وتتبّع السبب كشف الثابت. **الوثيقة كانت تصف السلوك الصحيح والكود يفعل شيئاً آخر** — وهذا بالضبط ما جعل الثغرة تمر: من يقرأ السمري يفترض أن التحقق سليم. |
+| **الإصلاح** | استُعيد التحقق الحقيقي (users + `is_active` + `bcrypt.compareSync`) مع الإبقاء على غلاف `handleIpc` الذي كان إضافة صحيحة من نفس الـ commit. حُذف `LOGIN_PASSWORD` نهائياً ولم يبقَ أي مسار تحقق بديل. أُعيد `id` و`username` إلى `AuthUser`. أُضيف حقل اسم المستخدم لشاشة الدخول، وصار `auth.login(username, password)` في preload و`AuthContext`. أُضيفت رسالة فشل موحَّدة ومعادلة زمن الرد لمنع كشف وجود اسم المستخدم. |
+| **الحماية من التكرار** | المرحلة الأولى من `e2e-temp.cjs` هي **regression test** دائم: تثبت أن `admin/admin123` يدخل، وأن `admin/123` (كلمة السر الوهمية القديمة) **مرفوضة**، وأن المستخدم غير الموجود وكلمة السر الفارغة واسم المستخدم الفارغ كلها مرفوضة برسالة عربية موحَّدة، وأن `password_hash` لا يتسرب للـ renderer، وأن المخزَّن هاش bcrypt فعلي لا نص صريح. |
+
+**مسح المشروع بعد الإصلاح**: بحث شامل عن أي ثابت كلمة سر أو مفتاح أو مسار تحقق بديل لم يُظهر أي حالة أخرى. `bcrypt` تُستخدم في مكانين فقط: `migrate.ts` (`hashSync` للزرع) و`auth.ipc.ts` (`compareSync` للتحقق). لا يوجد حفظ جلسة في `localStorage`/`sessionStorage`، و`AuthContext` لا يبني كائن مستخدم من عنده إطلاقاً — `setUser` تُغذّى حصراً من نتيجة `auth:login`، و`ProtectedRoute` يعتمد على تلك الحالة وحدها.
+
+**مخاطر متبقية معروفة (لم تُعالَج، مقصود):** لا يوجد تحديد لعدد محاولات الدخول (rate limiting / قفل الحساب)، والجلسة في الذاكرة فقط فتنتهي بإغلاق التطبيق. في تطبيق سطح مكتب محلي بقاعدة SQLite على نفس الجهاز، من يملك وصولاً للملفات يستطيع ما هو أكثر من التخمين، لذلك اعتُبرت أولوية أقل — لكنها تبقى نقطة مفتوحة إذا صار للتطبيق أكثر من مستخدم فعلي.
+- `Inventory`, `Sales` and `Maintenance` are the three real, IPC-wired feature modules. `Inventory` covers list/filter/search, create/edit, and receiving stock; `Sales` covers invoice creation (barcode or search, wholesale/retail, discount, cash/visa), the invoice list with date/number filtering, invoice details, and partial or full returns; `Maintenance` covers device intake, request list with status/search filtering, an operations log with optional spare-part consumption, manual status transitions, and delivery with payment and an optional warranty — all with stock movements and `transactions` ledger rows handled atomically per operation.
+- **Both required writers of the `transactions` ledger are now live.** Sales writes `sale`/`return`; Maintenance writes `maintenance_delivery` at delivery only. `DailyCash` is the remaining module and it must *read* this table rather than recomputing totals from the source tables.
+- **الضمان صار مطبَّقاً في الصيانة فقط، وما زال TODO في المبيعات.** المساران منفصلان تماماً (`maintenance_request_id` مقابل `invoice_item_id`) — انظر جدول المقارنة في قسم "Maintenance Module". لا تفترض أن أحدهما ينجز الآخر.
+- **إضافة عمود إلى جدول موجود لا تكفي بتعديل `schema.sql` وحده**، لأن كل تعريفاته `CREATE TABLE IF NOT EXISTS` فتتخطاها قاعدة البيانات القائمة. يجب إضافة العمود أيضاً إلى `ADDED_COLUMNS` في `migrate.ts`، مع الانتباه إلى أن `ALTER TABLE ADD COLUMN` لا يستطيع إضافة قيد `CHECK` أو `UNIQUE`.
+- The remaining feature pages (`Dashboard`, `Reports`, `DailyCash`) are still placeholders.
 - Settings are stored in SQLite and can be read/written through secure IPC.
 
 ## Recommended Next Steps for Developers
-- Implement real page content for inventory, sales, reports, maintenance, and daily cash.
-- Add additional IPC handlers for inventory, sales, and report operations.
-- Expand settings persistence and user management.
+- Implement real page content for reports, daily cash, and the dashboard.
+- Add the reports and daily cash IPC handlers — daily cash must compute its "expected" figures from `transactions` only (both writers, `sale`/`return` and `maintenance_delivery`, are now populating it).
+- Finish the sales warranty (see the TODO table at the end of the "Sales Module" section). The maintenance module already proves the `warranties` write/display path end to end; the sales side needs its own insertion point on `invoice_item_id` and per-line UI, and does **not** reuse anything from the maintenance path.
+- Consider whether "مستلم" needs to become a real `status` value distinct from `in_progress` — it deliberately was not added, because changing the `CHECK` constraint requires a full table rebuild (see Design decisions in the Maintenance Module).
+- Expand settings persistence and user management (شاشة إدارة مستخدمين: إضافة/تعطيل مستخدم وتغيير كلمة السر — الجدول والتحقق جاهزان، الناقص الواجهة).
+- **الأمان**: أضِف تحديداً لمحاولات الدخول الفاشلة (rate limiting أو قفل مؤقت)، وراجع `auth.ipc.ts` دورياً — انظر Security incident في Important Notes.
+- **نسب العمليات للمستخدم**: `AuthUser` صار يحمل `id`، فيمكن الآن ملء `created_by` في `invoices` و`returns` و`maintenance_requests` بدل `NULL`.
 - Add better error handling and state persistence for user sessions.
 - Update `README.md` with setup instructions, usage, and packaging notes.

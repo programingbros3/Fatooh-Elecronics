@@ -65,6 +65,34 @@ const UPDATABLE_FIELDS: ReadonlyArray<keyof UpdateItemData> = [
   'notes',
 ]
 
+// قراءة صنف واحد بالـ id - نقطة الوصول الوحيدة لصف items من باقي الوحدات (مبيعات، صيانة)
+// بدل ما كل وحدة تكرر نفس الاستعلام لحالها
+export function getItemById(db: Database.Database, id: number): Item | null {
+  const row = db.prepare('SELECT * FROM items WHERE id = ?').get(id) as Item | undefined
+  return row ?? null
+}
+
+// تعديل كمية صنف بمقدار موجب أو سالب (بيع = سالب، إرجاع = موجب).
+// أي تعديل على items.quantity من خارج وحدة المخزون لازم يمر من هون، مش باستعلام UPDATE مكرر.
+// بيمنع نزول الكمية تحت الصفر - يعني ما بينباع أكثر من المتوفر.
+export function adjustItemQuantity(db: Database.Database, id: number, delta: number): Item {
+  const item = getItemById(db, id)
+  if (!item) throw new BusinessError('الصنف غير موجود')
+
+  const nextQuantity = item.quantity + delta
+  if (nextQuantity < 0) {
+    throw new BusinessError(
+      `الكمية المتوفرة من "${item.name}" غير كافية (المتوفر: ${item.quantity})`
+    )
+  }
+
+  db.prepare("UPDATE items SET quantity = ?, updated_at = datetime('now') WHERE id = ?").run(
+    nextQuantity,
+    id
+  )
+  return getItemById(db, id) as Item
+}
+
 export function registerInventoryIpc(db: Database.Database): void {
   ipcMain.handle('inventory:getCategories', () =>
     handleIpc<Category[]>(() =>
