@@ -10,6 +10,27 @@ const SEED_FULL_NAME = 'مدير النظام'
 export function runMigrations(db: Database.Database): void {
   db.exec(schemaSql)
   seedDefaultUser(db)
+  seedDefaultCategories(db)
+}
+
+const DEFAULT_CATEGORIES = [
+  'اكسسوارات كمبيوتر',
+  'أسلاك وكوابل',
+  'بطاريات ومحولات',
+  'عدة تصليح',
+]
+
+function seedDefaultCategories(db: Database.Database): void {
+  const existing = db
+    .prepare('SELECT COUNT(*) as count FROM categories')
+    .get() as { count: number }
+
+  if (existing.count > 0) return
+
+  const insert = db.prepare('INSERT INTO categories (name) VALUES (?)')
+  for (const name of DEFAULT_CATEGORIES) {
+    insert.run(name)
+  }
 }
 
 function seedDefaultUser(db: Database.Database): void {

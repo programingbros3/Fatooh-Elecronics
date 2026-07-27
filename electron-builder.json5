@@ -3,7 +3,7 @@
  */
 {
   appId: 'com.electronicsshop.app',
-  productName: 'محل الإلكترونيات',
+  productName: 'فتوح للإلكترونيات',
   directories: {
     buildResources: 'resources'
   },

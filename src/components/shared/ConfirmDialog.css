@@ -1,0 +1,38 @@
+.confirm-dialog__message {
+  margin: 0 0 20px;
+  color: var(--color-text);
+  font-size: 15px;
+}
+
+.confirm-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.confirm-dialog__cancel {
+  padding: 10px 16px;
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+}
+
+.confirm-dialog__cancel:hover {
+  background-color: var(--color-surface-alt);
+}
+
+.confirm-dialog__confirm {
+  padding: 10px 16px;
+  background-color: var(--color-danger);
+  color: #fff;
+  border: none;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.confirm-dialog__confirm:hover {
+  background-color: var(--color-danger-hover);
+}

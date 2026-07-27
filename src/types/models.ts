@@ -8,6 +8,7 @@ export type WarrantySourceType = 'sale' | 'maintenance'
 export type DurationUnit = 'day' | 'week' | 'month' | 'year'
 export type BackupType = 'auto' | 'manual'
 export type BackupStatus = 'success' | 'failed'
+export type TransactionType = 'sale' | 'return' | 'maintenance_delivery'
 
 // حالة الصنف المحسوبة ديناميكيًا (غير مخزنة بقاعدة البيانات)
 export type ItemStatus = 'available' | 'low' | 'out_of_stock'
@@ -143,4 +144,14 @@ export interface BackupLog {
 export interface Setting {
   key: string
   value: string | null
+}
+
+// السجل الموحّد لكل عملية بيع/إرجاع/تسليم صيانة - أساس حساب "المتوقع" بالجرد اليومي
+export interface Transaction {
+  id: number
+  type: TransactionType
+  amount: number
+  payment_method: PaymentMethod
+  reference_id: number | null
+  created_at: string
 }

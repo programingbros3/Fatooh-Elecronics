@@ -5,17 +5,35 @@
 }
 
 :root {
-  --color-primary: #1e3a8a;
-  --color-primary-light: #3b82f6;
+  /* Brand — deep slate for structure/headings, teal for actions/focus */
+  --color-primary: #0f172a;
+  --color-primary-hover: #1e293b;
+  --color-accent: #0d9488;
+  --color-accent-hover: #0f766e;
+  --color-accent-soft: #e6f6f4;
+
+  /* Semantic */
   --color-success: #16a34a;
   --color-warning: #f59e0b;
   --color-danger: #dc2626;
-  --color-bg: #f8fafc;
+  --color-danger-hover: #b91c1c;
+
+  /* Neutrals */
+  --color-bg: #f6f7f9;
   --color-surface: #ffffff;
+  --color-surface-alt: #f1f5f9;
   --color-border: #e2e8f0;
   --color-text: #1e293b;
   --color-text-muted: #64748b;
-  --radius: 10px;
+
+  /* Shape & elevation */
+  --radius: 12px;
+  --radius-sm: 8px;
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
+  --shadow-lg: 0 24px 60px rgba(15, 23, 42, 0.18);
+
+  --transition: 160ms ease;
   --font-main: 'Tajawal', sans-serif;
 }
 
@@ -35,6 +53,7 @@ body {
   font-family: var(--font-main);
   background-color: var(--color-bg);
   color: var(--color-text);
+  -webkit-font-smoothing: antialiased;
 }
 
 button,
@@ -45,4 +64,22 @@ select {
 
 button {
   cursor: pointer;
+  transition: background-color var(--transition), border-color var(--transition), color var(--transition), box-shadow var(--transition);
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+input,
+select {
+  transition: border-color var(--transition), box-shadow var(--transition);
+}
+
+input:focus-visible,
+select:focus-visible,
+button:focus-visible {
+  outline: none;
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-accent-soft);
 }

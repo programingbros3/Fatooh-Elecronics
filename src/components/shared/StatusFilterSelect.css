@@ -1,0 +1,12 @@
+.status-filter-select {
+  padding: 10px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  font-size: 14px;
+}
+
+.status-filter-select:focus-visible {
+  border-color: var(--color-accent);
+}

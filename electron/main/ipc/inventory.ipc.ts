@@ -1,0 +1,217 @@
+import { ipcMain } from 'electron'
+import type Database from 'better-sqlite3'
+import { handleIpc, BusinessError } from './helpers'
+
+export interface Category {
+  id: number
+  name: string
+}
+
+export interface Item {
+  id: number
+  barcode: string | null
+  name: string
+  category_id: number
+  purchase_price: number
+  wholesale_price: number
+  retail_price: number
+  quantity: number
+  min_quantity: number
+  last_received_at: string | null
+  notes: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type ItemStatus = 'available' | 'low' | 'out'
+
+export interface ItemFilters {
+  categoryId?: number
+  search?: string
+  status?: ItemStatus
+}
+
+export interface CreateItemData {
+  barcode?: string | null
+  name: string
+  category_id: number
+  purchase_price: number
+  wholesale_price: number
+  retail_price: number
+  quantity?: number
+  min_quantity?: number
+  notes?: string | null
+}
+
+export interface UpdateItemData {
+  barcode?: string | null
+  name?: string
+  category_id?: number
+  purchase_price?: number
+  wholesale_price?: number
+  retail_price?: number
+  min_quantity?: number
+  notes?: string | null
+}
+
+const UPDATABLE_FIELDS: ReadonlyArray<keyof UpdateItemData> = [
+  'barcode',
+  'name',
+  'category_id',
+  'purchase_price',
+  'wholesale_price',
+  'retail_price',
+  'min_quantity',
+  'notes',
+]
+
+export function registerInventoryIpc(db: Database.Database): void {
+  ipcMain.handle('inventory:getCategories', () =>
+    handleIpc<Category[]>(() =>
+      db.prepare('SELECT * FROM categories ORDER BY name').all() as Category[]
+    )
+  )
+
+  ipcMain.handle('inventory:getItems', (_event, filters?: ItemFilters) =>
+    handleIpc<Item[]>(() => {
+      const conditions: string[] = []
+      const params: unknown[] = []
+
+      if (filters?.categoryId != null) {
+        conditions.push('category_id = ?')
+        params.push(filters.categoryId)
+      }
+
+      if (filters?.search?.trim()) {
+        conditions.push('(name LIKE ? OR barcode LIKE ?)')
+        const term = `%${filters.search.trim()}%`
+        params.push(term, term)
+      }
+
+      if (filters?.status === 'out') {
+        conditions.push('quantity = 0')
+      } else if (filters?.status === 'low') {
+        conditions.push('quantity > 0 AND quantity <= min_quantity')
+      } else if (filters?.status === 'available') {
+        conditions.push('quantity > min_quantity')
+      }
+
+      const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
+      return db
+        .prepare(`SELECT * FROM items ${where} ORDER BY name`)
+        .all(...params) as Item[]
+    })
+  )
+
+  ipcMain.handle('inventory:createCategory', (_event, name: string) =>
+    handleIpc<Category>(() => {
+      const trimmed = name.trim()
+      if (!trimmed) throw new BusinessError('اسم الفئة إلزامي')
+
+      const result = db.prepare('INSERT INTO categories (name) VALUES (?)').run(trimmed)
+      return db
+        .prepare('SELECT * FROM categories WHERE id = ?')
+        .get(result.lastInsertRowid) as Category
+    })
+  )
+
+  ipcMain.handle('inventory:getItemByBarcode', (_event, barcode: string) =>
+    handleIpc<Item | null>(() => {
+      const row = db
+        .prepare('SELECT * FROM items WHERE barcode = ?')
+        .get(barcode) as Item | undefined
+      return row ?? null
+    })
+  )
+
+  ipcMain.handle('inventory:createItem', (_event, data: CreateItemData) =>
+    handleIpc<Item>(() => {
+      const result = db
+        .prepare(
+          `INSERT INTO items
+            (barcode, name, category_id, purchase_price, wholesale_price, retail_price, quantity, min_quantity, last_received_at, notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, date('now'), ?)`
+        )
+        .run(
+          data.barcode ?? null,
+          data.name,
+          data.category_id,
+          data.purchase_price,
+          data.wholesale_price,
+          data.retail_price,
+          data.quantity ?? 0,
+          data.min_quantity ?? 0,
+          data.notes ?? null
+        )
+      return db
+        .prepare('SELECT * FROM items WHERE id = ?')
+        .get(result.lastInsertRowid) as Item
+    })
+  )
+
+  ipcMain.handle('inventory:updateItem', (_event, id: number, data: UpdateItemData) =>
+    handleIpc<Item>(() => {
+      const sets: string[] = []
+      const params: unknown[] = []
+
+      for (const field of UPDATABLE_FIELDS) {
+        if (field in data) {
+          sets.push(`${field} = ?`)
+          params.push((data as Record<string, unknown>)[field] ?? null)
+        }
+      }
+
+      if (sets.length === 0) throw new BusinessError('لم يتم تمرير أي حقل للتعديل')
+
+      sets.push("updated_at = datetime('now')")
+      params.push(id)
+
+      db.prepare(`UPDATE items SET ${sets.join(', ')} WHERE id = ?`).run(...params)
+      return db.prepare('SELECT * FROM items WHERE id = ?').get(id) as Item
+    })
+  )
+
+  ipcMain.handle('inventory:receiveStock', (_event, id: number, addedQuantity: number) =>
+    handleIpc<Item>(() => {
+      if (addedQuantity <= 0) throw new BusinessError('الكمية المضافة يجب أن تكون أكبر من صفر')
+
+      db.prepare(
+        `UPDATE items
+         SET quantity = quantity + ?,
+             last_received_at = date('now'),
+             updated_at = datetime('now')
+         WHERE id = ?`
+      ).run(addedQuantity, id)
+
+      return db.prepare('SELECT * FROM items WHERE id = ?').get(id) as Item
+    })
+  )
+
+  ipcMain.handle('inventory:deleteItem', (_event, id: number) =>
+    handleIpc<void>(() => {
+      const invoiceCount = (
+        db
+          .prepare('SELECT COUNT(*) as count FROM invoice_items WHERE item_id = ?')
+          .get(id) as { count: number }
+      ).count
+
+      if (invoiceCount > 0) {
+        throw new BusinessError('لا يمكن حذف الصنف لارتباطه بفواتير مبيعات')
+      }
+
+      const maintenanceCount = (
+        db
+          .prepare(
+            'SELECT COUNT(*) as count FROM maintenance_operations WHERE linked_item_id = ?'
+          )
+          .get(id) as { count: number }
+      ).count
+
+      if (maintenanceCount > 0) {
+        throw new BusinessError('لا يمكن حذف الصنف لارتباطه بعمليات صيانة')
+      }
+
+      db.prepare('DELETE FROM items WHERE id = ?').run(id)
+    })
+  )
+}
