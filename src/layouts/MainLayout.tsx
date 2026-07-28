@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { unwrapOrThrow } from '../utils/ipcResult'
+import BackupModal from '../components/BackupModal'
 import './MainLayout.css'
 
 const NAV_ITEMS = [
@@ -20,6 +21,7 @@ export default function MainLayout(): JSX.Element {
   const navigate = useNavigate()
   const [shopName, setShopName] = useState(DEFAULT_SHOP_NAME)
   const [now, setNow] = useState(new Date())
+  const [backupOpen, setBackupOpen] = useState(false)
 
   useEffect(() => {
     window.api.settings
@@ -58,6 +60,12 @@ export default function MainLayout(): JSX.Element {
             </NavLink>
           ))}
         </nav>
+        {/* النسخ الاحتياطي عملية صيانة على مستوى النظام لا وحدة وظيفية، فمكانه أسفل
+            الشريط الجانبي مش بند تنقّل سادس بين المخزون والمبيعات - راجع التعليق
+            أعلى BackupModal */}
+        <button className="sidebar__backup" onClick={() => setBackupOpen(true)}>
+          نسخ احتياطي
+        </button>
         <button className="sidebar__logout" onClick={handleLogout}>
           تسجيل خروج
         </button>
@@ -77,6 +85,8 @@ export default function MainLayout(): JSX.Element {
           <Outlet />
         </main>
       </div>
+
+      <BackupModal isOpen={backupOpen} onClose={() => setBackupOpen(false)} />
     </div>
   )
 }

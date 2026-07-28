@@ -1,0 +1,317 @@
+.daily-cash__title {
+  font-size: 20px;
+  color: var(--color-primary);
+  margin: 0 0 20px;
+}
+
+.daily-cash__toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.daily-cash__date {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-text-muted);
+}
+
+.daily-cash__date input {
+  padding: 9px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  font-size: 14px;
+}
+
+/* حالة الشاشة ككل (تحميل/لا نتائج): نفس مقاس بقية الشاشات (48px) -
+   أما __empty فهي حالة فارغة داخل قسم، فتبقى أصغر */
+.daily-cash__state {
+  padding: 48px 0;
+  text-align: center;
+  color: var(--color-text-muted);
+  font-size: 14px;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.daily-cash__empty {
+  padding: 32px 0;
+  text-align: center;
+  color: var(--color-text-muted);
+  font-size: 14px;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.daily-cash__section {
+  margin-bottom: 20px;
+  padding: 16px 18px;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+
+.daily-cash__section-title {
+  font-size: 15px;
+  color: var(--color-primary);
+  margin: 0 0 14px;
+}
+
+.daily-cash__inline-form {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.daily-cash__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.daily-cash__field--grow {
+  flex: 1;
+  min-width: 200px;
+}
+
+.daily-cash__field label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-muted);
+}
+
+.daily-cash__field input,
+.daily-cash__field textarea {
+  padding: 9px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  font-size: 14px;
+  font-family: inherit;
+  resize: vertical;
+}
+
+.daily-cash__textarea--required {
+  border-color: var(--color-warning);
+}
+
+.daily-cash__required {
+  color: var(--color-danger);
+}
+
+.daily-cash__optional {
+  font-weight: 400;
+}
+
+.daily-cash__save-btn {
+  padding: 10px 20px;
+  background-color: var(--color-accent);
+  color: var(--color-surface);
+  border: none;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.daily-cash__save-btn:hover:not(:disabled) {
+  background-color: var(--color-accent-hover);
+}
+
+.daily-cash__save-btn:disabled {
+  opacity: 0.6;
+}
+
+.daily-cash__hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.daily-cash__error {
+  margin-top: 10px;
+  background-color: color-mix(in srgb, var(--color-danger) 8%, transparent);
+  border: 1px solid var(--color-danger);
+  color: var(--color-danger);
+  font-size: 13px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+}
+
+.daily-cash__warning {
+  margin: 12px 0;
+  background-color: color-mix(in srgb, var(--color-warning) 12%, transparent);
+  border: 1px solid var(--color-warning);
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: 700;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+}
+
+.daily-cash__cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.daily-cash__card {
+  flex: 1;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  background-color: var(--color-surface-alt);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.daily-cash__card-label {
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.daily-cash__card-value {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--color-primary);
+}
+
+.daily-cash__card--cash .daily-cash__card-value {
+  color: var(--color-success);
+}
+
+.daily-cash__card--visa .daily-cash__card-value {
+  color: var(--color-accent);
+}
+
+.daily-cash__card--danger {
+  border-color: var(--color-danger);
+  background-color: color-mix(in srgb, var(--color-danger) 6%, transparent);
+}
+
+.daily-cash__card--danger .daily-cash__card-value {
+  color: var(--color-danger);
+}
+
+.daily-cash__breakdown,
+.daily-cash__table {
+  width: 100%;
+  border-collapse: collapse;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  margin-top: 12px;
+}
+
+.daily-cash__breakdown th,
+.daily-cash__breakdown td,
+.daily-cash__table th,
+.daily-cash__table td {
+  padding: 10px 14px;
+  text-align: right;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.daily-cash__breakdown th,
+.daily-cash__table th {
+  color: var(--color-text-muted);
+  font-weight: 700;
+  background-color: var(--color-surface-alt);
+}
+
+.daily-cash__negative {
+  color: var(--color-danger);
+}
+
+.daily-cash__table-total td {
+  font-weight: 700;
+  background-color: var(--color-surface-alt);
+}
+
+.daily-cash__readonly {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  background-color: var(--color-surface-alt);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+
+.daily-cash__readonly strong {
+  font-size: 15px;
+  color: var(--color-primary);
+}
+
+.daily-cash__readonly--diff {
+  background-color: color-mix(in srgb, var(--color-danger) 8%, transparent);
+  border: 1px solid var(--color-danger);
+}
+
+.daily-cash__readonly--diff strong {
+  color: var(--color-danger);
+}
+
+.daily-cash__closed-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.daily-cash__closed-note {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 14px;
+  background-color: var(--color-surface-alt);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+
+.daily-cash__closed-note p {
+  margin: 0;
+  color: var(--color-text);
+}
+
+.daily-cash__actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+
+.daily-cash__close-btn {
+  padding: 10px 24px;
+  background-color: var(--color-success);
+  color: var(--color-surface);
+  border: none;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.daily-cash__close-btn:hover:not(:disabled) {
+  background-color: var(--color-success-hover);
+}
+
+.daily-cash__close-btn:disabled {
+  opacity: 0.7;
+}

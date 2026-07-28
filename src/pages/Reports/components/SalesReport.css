@@ -25,7 +25,7 @@
 
 .sales-report__actions button:hover:not(:disabled) {
   background-color: var(--color-accent);
-  color: #fff;
+  color: var(--color-surface);
 }
 
 .sales-report__actions button:disabled {

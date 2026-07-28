@@ -1,0 +1,107 @@
+.top-products-report__toolbar {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.top-products-report__select {
+  padding: 10px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  font-size: 14px;
+  align-self: flex-start;
+}
+
+.top-products-report__actions {
+  display: flex;
+  gap: 8px;
+  align-self: flex-start;
+  margin-inline-start: auto;
+}
+
+.top-products-report__actions button {
+  white-space: nowrap;
+  padding: 10px 16px;
+  background-color: transparent;
+  color: var(--color-accent);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.top-products-report__actions button:hover:not(:disabled) {
+  background-color: var(--color-accent);
+  color: var(--color-surface);
+}
+
+.top-products-report__actions button:disabled {
+  opacity: 0.5;
+}
+
+.top-products-report__hint {
+  margin: 0 0 16px;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+/* الجدولان فوق بعض لا جنب بعض: خمسة أعمدة × جدولين ما بتسع بعرض الشاشة بدون قصّ
+   عمود الربح (تأكَّد بصريًا بلقطة من التطبيق الفعلي) */
+.top-products-report__grid {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.top-products-report__block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.top-products-report__block-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-text-muted);
+}
+
+.top-products-report__state {
+  padding: 48px 0;
+  text-align: center;
+  color: var(--color-text-muted);
+  font-size: 14px;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.top-products-report__table {
+  width: 100%;
+  border-collapse: collapse;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.top-products-report__table th,
+.top-products-report__table td {
+  padding: 12px 16px;
+  text-align: right;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.top-products-report__table th {
+  color: var(--color-text-muted);
+  font-weight: 700;
+}
+
+.top-products-report__table tr:hover {
+  background-color: var(--color-bg);
+}

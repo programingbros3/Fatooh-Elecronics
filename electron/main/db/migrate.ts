@@ -32,7 +32,11 @@ const ADDED_COLUMNS: { table: string; column: string; definition: string }[] = [
     table: 'warranties',
     column: 'maintenance_request_id',
     definition: 'INTEGER REFERENCES maintenance_requests(id)'
-  }
+  },
+  // نظام النسخ الاحتياطي: مسار ملف النسخة عند النجاح، ورسالة الفشل عند الفشل.
+  // كلاهما nullable عمدًا - كل صف بيحمل واحدًا منهما فقط حسب حالته.
+  { table: 'backups_log', column: 'file_path', definition: 'TEXT' },
+  { table: 'backups_log', column: 'error_message', definition: 'TEXT' }
 ]
 
 function addMissingColumns(db: Database.Database): void {

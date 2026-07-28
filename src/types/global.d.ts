@@ -22,8 +22,15 @@ import type {
   InventoryStatusResult,
   ProfitReportResult,
   SalesReportResult,
-  MaintenanceReportResult
+  MaintenanceReportResult,
+  TopBottomProductsResult
 } from './reports'
+import type {
+  DailyCashSummary,
+  CreateWithdrawalData,
+  CloseDailyCashData
+} from './dailyCash'
+import type { BackupHistory, BackupRunResult } from './backup'
 
 export interface AuthUser {
   id: number
@@ -104,8 +111,29 @@ declare global {
           from: string,
           to: string
         ) => Promise<IpcResult<MaintenanceReportResult>>
+        getTopBottomProducts: (
+          from: string,
+          to: string,
+          limit?: number
+        ) => Promise<IpcResult<TopBottomProductsResult>>
         exportPdf: (filename: string, htmlContent: string) => Promise<IpcResult<void>>
         exportExcel: (filename: string, buffer: ArrayBuffer) => Promise<IpcResult<void>>
+      }
+      dailyCash: {
+        getSummary: (date: string) => Promise<IpcResult<DailyCashSummary>>
+        setOpeningCash: (
+          date: string,
+          openingCash: number
+        ) => Promise<IpcResult<DailyCashSummary>>
+        addWithdrawal: (
+          date: string,
+          data: CreateWithdrawalData
+        ) => Promise<IpcResult<DailyCashSummary>>
+        closeDay: (date: string, data: CloseDailyCashData) => Promise<IpcResult<DailyCashSummary>>
+      }
+      backup: {
+        runNow: () => Promise<IpcResult<BackupRunResult>>
+        getHistory: (limit?: number) => Promise<IpcResult<BackupHistory>>
       }
     }
   }

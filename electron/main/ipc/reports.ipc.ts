@@ -347,9 +347,156 @@ export function computeMaintenanceReport(
   }
 }
 
+export interface TopBottomProductRow {
+  item_id: number
+  name: string
+  category_name: string
+  quantitySold: number // صافي الكمية المباعة بالفترة (المباع ناقص المرتجع)
+  revenue: number // صافي الإيراد بالفترة (Σ line_total ناقص إيراد المرتجعات) - قبل خصم الفاتورة، انظر التعليق أدناه
+  profit: number // revenue - (purchase_price الحالي × quantitySold)
+}
+
+export interface TopBottomProductsResult {
+  limit: number // العدد الفعلي المطبَّق على كل قائمة (بعد الحد الأدنى 1)
+  totalProducts: number // عدد الأصناف اللي إلها حركة بالفترة كلها (قبل قصّها بـ limit)
+  top: TopBottomProductRow[] // الأكثر مبيعًا: مرتبة تنازليًا بـ quantitySold
+  bottom: TopBottomProductRow[] // الأقل مبيعًا: نفس الترتيب معكوسًا (تصاعديًا)، الأسوأ أولاً
+}
+
+const DEFAULT_TOP_BOTTOM_LIMIT = 10
+
+// دالة واحدة مغلَّفة وقابلة للاختبار (بمعزل عن ipcMain) تحسب تقرير أفضل/أسوأ المنتجات كاملاً.
+//
+// شكل الخرج: **حقل واحد مرتَّب مقصوص من الطرفين** (`top`/`bottom` من نفس المصفوفة المرتبة)
+// لا `topByQuantity`/`topByRevenue`. السبب: الواجهة المطلوبة جدولان "الأكثر مبيعًا" و"الأقل
+// مبيعًا"، فقائمتان "الأعلى" بمعيارين مختلفين ما بتخدم "الأقل" إطلاقًا. معيار الترتيب الوحيد
+// هو `quantitySold` (وعند التساوي: `revenue` تنازليًا ثم الاسم) - "الأكثر مبيعًا" بالكمية
+// لا بالإيراد، والواجهة تذكر ذلك بعنوان العمود صراحةً. `revenue`/`profit` معروضان بكل صف
+// كمعلومة مرافقة لا كمعيار ترتيب.
+//
+// - **الأصناف اللي ما إلها أي حركة بالفترة لا تظهر إطلاقًا** (لا بالأعلى ولا بالأدنى): هذا
+//   التقرير عن الأصناف المتحرّكة بالفترة، و"الأقل مبيعًا" هون تعني الأقل **بين اللي انباعت**
+//   لا الأصناف الراكدة كليًا (ذيك سؤال تاني بيلزمه LEFT JOIN من items وما هو المطلوب هون).
+// - لو عدد الأصناف المتحرّكة أقل من ضعف `limit`، القائمتان بتتقاطعان وبيظهر نفس الصنف
+//   بالجدولين - مقصود، لأن كل قائمة بتجاوب سؤالاً مستقلاً على نفس المجموعة الصغيرة.
+//
+// ⚠️ قيد تصميم معروف ومقصود - purchase_price الحالي لا التاريخي: نفس قيد `computeProfitReport`
+// بالحرف (`items.purchase_price` هو السعر الحالي فقط، و`invoice_items` ما بيخزّن سعر الشراء
+// وقت البيع)، فالربح هون تقريب بالسعر الحالي لا الرقم الفعلي وقت كل عملية بيع. الحل المستقبلي
+// نفسه: عمود `invoice_items.purchase_price_at_sale` - غير منفَّذ. راجع "Profit Report" و
+// "Top/Bottom Products Report" بـ project summery.md.
+//
+// ⚠️ `revenue` هون مبني على `Σ line_total` (قبل خصم الفاتورة) لا على `invoices.total_amount`:
+// خصم الفاتورة على الفاتورة ككل وتوزيعه على صنف واحد بيلزمه توزيع تناسبي اختياري، وهاد
+// التقرير بيتعمّد تجنّبه للبساطة (نفس روح تجاهل توزيع `returns.amount` بـ computeProfitReport).
+// النتيجة المتوقعة: `Σ profit` لكل الأصناف = `netProfit` + `totalDiscounts` تبع تقرير الأرباح
+// لنفس الفترة، لا `netProfit` وحده - تحقَّق فعليًا بالاختبار.
+export function computeTopBottomProductsReport(
+  db: Database.Database,
+  from: string,
+  to: string,
+  limit?: number
+): TopBottomProductsResult {
+  const effectiveLimit = Math.max(1, Math.floor(limit ?? DEFAULT_TOP_BOTTOM_LIMIT))
+
+  const lineRows = db
+    .prepare(
+      `SELECT ii.item_id, ii.quantity, ii.line_total, i.purchase_price, i.name, c.name AS category_name
+       FROM invoice_items ii
+       JOIN invoices inv ON inv.id = ii.invoice_id
+       JOIN items i ON i.id = ii.item_id
+       JOIN categories c ON c.id = i.category_id
+       WHERE date(inv.created_at) >= ? AND date(inv.created_at) <= ?`
+    )
+    .all(from, to) as {
+    item_id: number
+    quantity: number
+    line_total: number
+    purchase_price: number
+    name: string
+    category_name: string
+  }[]
+
+  // نفس قرار تصحيح المرتجعات بـ computeProfitReport بالحرف: المرتجعات مفلترة بتاريخ صف
+  // returns نفسه لا بتاريخ الفاتورة الأصلية - مرتجع بهالفترة على فاتورة من فترة سابقة لازم
+  // يقلّل كمية/إيراد/ربح هالفترة، لأن الاسترجاع صار فعليًا الآن. و`unit_price` يُقرأ من سطر
+  // invoice_items الأصلي (JOIN بـ invoice_id+item_id) لا من `returns.amount`، لأن الأخير
+  // موزَّع تناسبيًا مع خصم الفاتورة - نفس التبسيط المتعمَّد بتقرير الأرباح، فالرقمان متسقان.
+  //
+  // نتيجة مباشرة لهذا القرار: صنف مرتجَع بهالفترة على فاتورة قديمة (بلا أي بيع بهالفترة)
+  // بيظهر بالتقرير بكمية/إيراد **سالبين** - مقصود، لأن حركته الصافية بهالفترة فعلاً سالبة،
+  // وإخفاؤه كان بيخلّي مجاميع هذا التقرير غير متسقة مع تقرير الأرباح لنفس الفترة.
+  const returnRows = db
+    .prepare(
+      `SELECT r.item_id, r.quantity, ii.unit_price, i.purchase_price, i.name, c.name AS category_name
+       FROM returns r
+       JOIN invoice_items ii ON ii.invoice_id = r.original_invoice_id AND ii.item_id = r.item_id
+       JOIN items i ON i.id = r.item_id
+       JOIN categories c ON c.id = i.category_id
+       WHERE date(r.created_at) >= ? AND date(r.created_at) <= ?`
+    )
+    .all(from, to) as {
+    item_id: number
+    quantity: number
+    unit_price: number
+    purchase_price: number
+    name: string
+    category_name: string
+  }[]
+
+  // تجميع بالذاكرة (لا GROUP BY) لأن المصدرين استعلامان منفصلان بفلترتين مختلفتين
+  // (تاريخ الفاتورة مقابل تاريخ المرتجع) ولازم يندمجا على نفس item_id
+  const byItem = new Map<number, TopBottomProductRow>()
+  function rowFor(source: { item_id: number; name: string; category_name: string }): TopBottomProductRow {
+    let row = byItem.get(source.item_id)
+    if (!row) {
+      row = {
+        item_id: source.item_id,
+        name: source.name,
+        category_name: source.category_name,
+        quantitySold: 0,
+        revenue: 0,
+        profit: 0
+      }
+      byItem.set(source.item_id, row)
+    }
+    return row
+  }
+
+  for (const line of lineRows) {
+    const row = rowFor(line)
+    row.quantitySold += line.quantity
+    row.revenue += line.line_total
+    row.profit += line.line_total - line.purchase_price * line.quantity
+  }
+  for (const r of returnRows) {
+    const row = rowFor(r)
+    row.quantitySold -= r.quantity
+    row.revenue -= r.unit_price * r.quantity
+    row.profit -= (r.unit_price - r.purchase_price) * r.quantity
+  }
+
+  const sorted = [...byItem.values()]
+    .map((row) => ({ ...row, revenue: roundMoney(row.revenue), profit: roundMoney(row.profit) }))
+    .sort(
+      (a, b) =>
+        b.quantitySold - a.quantitySold ||
+        b.revenue - a.revenue ||
+        a.name.localeCompare(b.name, 'ar')
+    )
+
+  return {
+    limit: effectiveLimit,
+    totalProducts: sorted.length,
+    top: sorted.slice(0, effectiveLimit),
+    // نفس المصفوفة من الذيل ثم معكوسة، فيصير الأسوأ أولاً (slice بترجع نسخة، فما بتتأثر sorted)
+    bottom: sorted.slice(-effectiveLimit).reverse()
+  }
+}
+
 // قنوات التصدير المشتركة بين شاشات التقارير الخمسة - كل تقرير يبني محتواه (HTML أو صفوف Excel)
-// ثم يمرّره لهاي القنوات بدل ما يفتح dialog حفظ أو يكتب ملف بنفسه. قنوات قراءة بيانات التقرير
-// الفعلية (مبيعات، أرباح...) بتُضاف لاحقًا بنفس الملف - reports:getInventoryStatus أول واحدة منها.
+// ثم يمرّره لهاي القنوات بدل ما يفتح dialog حفظ أو يكتب ملف بنفسه. وقنوات قراءة بيانات
+// التقارير الخمسة كلها بنفس الملف: حالة المخزون، الأرباح، المبيعات، الصيانة، وأفضل/أسوأ المنتجات.
 export function registerReportsIpc(db: Database.Database): void {
   ipcMain.handle('reports:getInventoryStatus', (_event, filters?: InventoryStatusFilters) =>
     handleIpc<InventoryStatusResult>(() => {
@@ -412,6 +559,12 @@ export function registerReportsIpc(db: Database.Database): void {
 
   ipcMain.handle('reports:getMaintenanceReport', (_event, from: string, to: string) =>
     handleIpc<MaintenanceReportResult>(() => computeMaintenanceReport(db, from, to))
+  )
+
+  ipcMain.handle(
+    'reports:getTopBottomProducts',
+    (_event, from: string, to: string, limit?: number) =>
+      handleIpc<TopBottomProductsResult>(() => computeTopBottomProductsReport(db, from, to, limit))
   )
 
   ipcMain.handle('reports:exportPdf', (_event, filename: string, htmlContent: string) =>

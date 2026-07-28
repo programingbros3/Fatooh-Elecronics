@@ -8,7 +8,7 @@
   width: 240px;
   flex-shrink: 0;
   background-color: var(--color-primary);
-  color: #fff;
+  color: var(--color-surface);
   display: flex;
   flex-direction: column;
   padding: 20px 0;
@@ -19,7 +19,7 @@
   font-weight: 700;
   text-align: center;
   padding: 0 16px 20px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.15);
+  border-bottom: 1px solid color-mix(in srgb, var(--color-surface) 15%, transparent);
   margin-bottom: 12px;
 }
 
@@ -33,7 +33,7 @@
 .sidebar__link {
   display: block;
   padding: 12px 20px;
-  color: rgba(255, 255, 255, 0.75);
+  color: color-mix(in srgb, var(--color-surface) 75%, transparent);
   text-decoration: none;
   font-size: 15px;
   border-right: 3px solid transparent;
@@ -41,26 +41,49 @@
 }
 
 .sidebar__link:hover {
-  background-color: rgba(255, 255, 255, 0.06);
-  color: #fff;
+  background-color: color-mix(in srgb, var(--color-surface) 6%, transparent);
+  color: var(--color-surface);
 }
 
 .sidebar__link.active {
-  background-color: rgba(13, 148, 136, 0.18);
+  background-color: color-mix(in srgb, var(--color-accent) 18%, transparent);
   border-right-color: var(--color-accent);
-  color: #fff;
+  color: var(--color-surface);
   font-weight: 700;
 }
 
-.sidebar__logout {
+/* زر النسخ الاحتياطي: أسفل الشريط فوق زر الخروج، بمظهر ثانوي حتى ما ينافس
+   بنود التنقّل ولا يوحي إنه شاشة وحدة وظيفية. margin-top: auto عليه هو اللي
+   بيدفع الزرّين للأسفل بعد ما صاروا اتنين */
+.sidebar__backup {
   margin-top: auto;
   display: block;
   width: calc(100% - 40px);
   margin-inline: 20px;
+  margin-bottom: 8px;
   padding: 10px;
-  background-color: rgba(220, 38, 38, 0.15);
-  color: #fca5a5;
-  border: 1px solid rgba(220, 38, 38, 0.3);
+  background-color: color-mix(in srgb, var(--color-surface) 8%, transparent);
+  color: color-mix(in srgb, var(--color-surface) 85%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-surface) 20%, transparent);
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.sidebar__backup:hover {
+  background-color: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-surface);
+}
+
+.sidebar__logout {
+  display: block;
+  width: calc(100% - 40px);
+  margin-inline: 20px;
+  padding: 10px;
+  background-color: color-mix(in srgb, var(--color-danger) 15%, transparent);
+  color: var(--color-danger-soft);
+  border: 1px solid color-mix(in srgb, var(--color-danger) 30%, transparent);
   border-radius: var(--radius-sm);
   font-size: 14px;
   font-weight: 700;
@@ -68,7 +91,7 @@
 
 .sidebar__logout:hover {
   background-color: var(--color-danger);
-  color: #fff;
+  color: var(--color-surface);
   border-color: var(--color-danger);
 }
 

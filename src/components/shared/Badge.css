@@ -9,17 +9,17 @@
 
 .badge--success {
   background-color: var(--color-success);
-  color: #fff;
+  color: var(--color-surface);
 }
 
 .badge--warning {
   background-color: var(--color-warning);
-  color: #fff;
+  color: var(--color-surface);
 }
 
 .badge--danger {
   background-color: var(--color-danger);
-  color: #fff;
+  color: var(--color-surface);
 }
 
 .badge--neutral {

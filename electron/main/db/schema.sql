@@ -145,12 +145,19 @@ CREATE TABLE IF NOT EXISTS cash_withdrawals (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
--- سجل النسخ الاحتياطي (لأيام لاحقة، بس منشئه من الأول)
+-- سجل النسخ الاحتياطي - كل تشغيل بيكتب صفّين: واحد للمقصد المحلي وواحد لـ OneDrive
+-- (المقصدان مستقلان تمامًا، فشل أحدهما ما بيلغي نجاح التاني - راجع "Backup System" بالسمري)
+-- location: المقصد ('local' أو 'onedrive') لا مسار الملف. عمدًا بلا CHECK جديد عليه لأنه
+-- موجود من اليوم الأول بهذا التعريف، و ALTER TABLE ADD COLUMN ما بيقدر يضيف CHECK
+-- لقواعد البيانات القائمة - فإضافته هون كانت رح تخلّي القواعد الجديدة تفرض قيدًا ما
+-- بتفرضه القديمة. القيم محصورة بالكود (BackupDestination) بدل القيد.
 CREATE TABLE IF NOT EXISTS backups_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     backup_type TEXT NOT NULL CHECK(backup_type IN ('auto','manual')),
     location TEXT NOT NULL,
     status TEXT NOT NULL CHECK(status IN ('success','failed')),
+    file_path TEXT,          -- مسار ملف النسخة عند النجاح، NULL عند الفشل
+    error_message TEXT,      -- رسالة عربية تشرح سبب الفشل، NULL عند النجاح
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

@@ -33,8 +33,26 @@ import type {
   InventoryStatusResult,
   ProfitReportResult,
   SalesReportResult,
-  MaintenanceReportResult
+  MaintenanceReportResult,
+  TopBottomProductsResult
 } from '../main/ipc/reports.ipc'
+import type {
+  CashWithdrawal,
+  DailyCashCount,
+  DailyCashMovement,
+  DailyCashSummary,
+  CreateWithdrawalData,
+  CloseDailyCashData
+} from '../main/ipc/dailyCash.ipc'
+import type {
+  BackupType,
+  BackupDestination,
+  BackupStatus,
+  BackupLogEntry,
+  BackupAttemptResult,
+  BackupHistory,
+  BackupRunResult
+} from '../main/backup'
 
 // واجهة آمنة محدودة تُعرض للـ Renderer فقط - كل قناة IPC جديدة لازم تُضاف هون بشكل صريح
 // كل استدعاء بيرجع IpcResult<T> موحّد - راجع electron/main/ipc/helpers.ts
@@ -127,10 +145,34 @@ const api = {
       ipcRenderer.invoke('reports:getSalesReport', from, to),
     getMaintenanceReport: (from: string, to: string): Promise<IpcResult<MaintenanceReportResult>> =>
       ipcRenderer.invoke('reports:getMaintenanceReport', from, to),
+    getTopBottomProducts: (
+      from: string,
+      to: string,
+      limit?: number
+    ): Promise<IpcResult<TopBottomProductsResult>> =>
+      ipcRenderer.invoke('reports:getTopBottomProducts', from, to, limit),
     exportPdf: (filename: string, htmlContent: string): Promise<IpcResult<void>> =>
       ipcRenderer.invoke('reports:exportPdf', filename, htmlContent),
     exportExcel: (filename: string, buffer: ArrayBuffer): Promise<IpcResult<void>> =>
       ipcRenderer.invoke('reports:exportExcel', filename, buffer)
+  },
+  dailyCash: {
+    getSummary: (date: string): Promise<IpcResult<DailyCashSummary>> =>
+      ipcRenderer.invoke('dailyCash:getSummary', date),
+    setOpeningCash: (date: string, openingCash: number): Promise<IpcResult<DailyCashSummary>> =>
+      ipcRenderer.invoke('dailyCash:setOpeningCash', date, openingCash),
+    addWithdrawal: (
+      date: string,
+      data: CreateWithdrawalData
+    ): Promise<IpcResult<DailyCashSummary>> =>
+      ipcRenderer.invoke('dailyCash:addWithdrawal', date, data),
+    closeDay: (date: string, data: CloseDailyCashData): Promise<IpcResult<DailyCashSummary>> =>
+      ipcRenderer.invoke('dailyCash:closeDay', date, data)
+  },
+  backup: {
+    runNow: (): Promise<IpcResult<BackupRunResult>> => ipcRenderer.invoke('backup:runNow'),
+    getHistory: (limit?: number): Promise<IpcResult<BackupHistory>> =>
+      ipcRenderer.invoke('backup:getHistory', limit)
   }
 }
 
@@ -161,7 +203,20 @@ export type {
   InventoryStatusResult,
   ProfitReportResult,
   SalesReportResult,
-  MaintenanceReportResult
+  MaintenanceReportResult,
+  CashWithdrawal,
+  DailyCashCount,
+  DailyCashMovement,
+  DailyCashSummary,
+  CreateWithdrawalData,
+  CloseDailyCashData,
+  BackupType,
+  BackupDestination,
+  BackupStatus,
+  BackupLogEntry,
+  BackupAttemptResult,
+  BackupHistory,
+  BackupRunResult
 }
 
 export type Api = typeof api

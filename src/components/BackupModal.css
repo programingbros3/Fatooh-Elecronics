@@ -1,0 +1,147 @@
+/* نفس لغة التنسيق المستخدمة بشاشة الجرد اليومي (بطاقات + جدول + شريط خطأ)،
+   وكل الألوان من متغيرات theme.css - بلا أي متغيّر لون جديد */
+
+/* المودال المشترك عرضه ثابت min(480px, 90vw) وكل مودالات المشروع بتتسع جواه -
+   فما بنوسّعه لهذه الشاشة، بنخلّي محتواها يتسع لعرضه */
+.backup {
+  width: 100%;
+}
+
+.backup__cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.backup__card {
+  flex: 1;
+  min-width: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  background-color: var(--color-surface-alt);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.backup__card-label {
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.backup__card-value {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--color-primary);
+}
+
+.backup__actions {
+  margin-top: 16px;
+}
+
+.backup__run-btn {
+  padding: 10px 24px;
+  background-color: var(--color-accent);
+  color: var(--color-surface);
+  border: none;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.backup__run-btn:hover:not(:disabled) {
+  background-color: var(--color-accent-hover);
+}
+
+.backup__run-btn:disabled {
+  opacity: 0.6;
+}
+
+.backup__hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--color-text-muted);
+  line-height: 1.7;
+}
+
+.backup__error {
+  margin-top: 12px;
+  background-color: color-mix(in srgb, var(--color-danger) 8%, transparent);
+  border: 1px solid var(--color-danger);
+  color: var(--color-danger);
+  font-size: 13px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+}
+
+.backup__section-title {
+  font-size: 15px;
+  color: var(--color-primary);
+  margin: 20px 0 10px;
+}
+
+/* نفس مقاس حالة التحميل داخل بقية المودالات (InvoiceDetailsModal / RequestDetails) */
+.backup__state {
+  padding: 32px 0;
+  text-align: center;
+  color: var(--color-text-muted);
+  font-size: 14px;
+  background-color: var(--color-surface-alt);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+/* table-layout: fixed حتى تلتزم الأعمدة بالنسب أدناه بدل ما يفرض أطول نص (رسالة
+   فشل OneDrive) عرضًا يطلّع تمرير أفقي بالمودال */
+.backup__table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.backup__table th,
+.backup__table td {
+  padding: 9px 10px;
+  text-align: right;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 13px;
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+.backup__table th:nth-child(1) {
+  width: 34%;
+}
+
+.backup__table th:nth-child(2) {
+  width: 16%;
+}
+
+.backup__table th:nth-child(3) {
+  width: 24%;
+}
+
+/* سطر سبب الفشل: بعرض الجدول كله تحت صفه مباشرة، بلا حد فاصل بينه وبين صفه */
+.backup__error-row td {
+  padding-top: 0;
+  white-space: normal;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--color-danger);
+}
+
+/* صف المحاولة الفاشلة وسطر سببه وحدة بصرية واحدة: الحد الفاصل يجي بعد السطر لا بينهما */
+.backup__row:has(+ .backup__error-row) td {
+  border-bottom: none;
+}
+
+.backup__table th {
+  color: var(--color-text-muted);
+  font-weight: 700;
+  background-color: var(--color-surface-alt);
+}
+

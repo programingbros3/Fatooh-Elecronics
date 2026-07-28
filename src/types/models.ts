@@ -7,6 +7,7 @@ export type MaintenanceStatus = 'in_progress' | 'repaired' | 'failed' | 'deliver
 export type WarrantySourceType = 'sale' | 'maintenance'
 export type DurationUnit = 'day' | 'week' | 'month' | 'year'
 export type BackupType = 'auto' | 'manual'
+export type BackupDestination = 'local' | 'onedrive'
 export type BackupStatus = 'success' | 'failed'
 export type TransactionType = 'sale' | 'return' | 'maintenance_delivery'
 
@@ -132,11 +133,15 @@ export interface CashWithdrawal {
   created_at: string
 }
 
+// location = المقصد لا مسار الملف؛ file_path و error_message يتبادلان الحضور حسب status
+// (انظر "Backup System" بالسمري و src/types/backup.ts للأشكال المستخدمة بالواجهة)
 export interface BackupLog {
   id: number
   backup_type: BackupType
-  location: string
+  location: BackupDestination
   status: BackupStatus
+  file_path: string | null
+  error_message: string | null
   created_at: string
 }
 

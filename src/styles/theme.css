@@ -18,6 +18,8 @@
   --color-warning: #f59e0b;
   --color-danger: #dc2626;
   --color-danger-hover: #b91c1c;
+  /* درجة فاتحة من الأحمر، للنص التحذيري فوق خلفية داكنة (زر الخروج بالشريط الجانبي) */
+  --color-danger-soft: #fca5a5;
 
   /* Neutrals */
   --color-bg: #f6f7f9;

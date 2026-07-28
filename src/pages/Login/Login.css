@@ -29,13 +29,13 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 8px 20px rgba(13, 148, 136, 0.35);
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--color-accent) 35%, transparent);
 }
 
 .login-brand__mark svg {
   width: 26px;
   height: 26px;
-  color: #fff;
+  color: var(--color-surface);
 }
 
 .login-brand__title {
@@ -106,8 +106,8 @@
 }
 
 .login-error {
-  background-color: #fef2f2;
-  border: 1px solid #fecaca;
+  background-color: color-mix(in srgb, var(--color-danger) 8%, transparent);
+  border: 1px solid var(--color-danger);
   color: var(--color-danger);
   font-size: 13px;
   padding: 10px 12px;
@@ -124,7 +124,7 @@
   gap: 8px;
   padding: 13px;
   background-color: var(--color-accent);
-  color: #fff;
+  color: var(--color-surface);
   border: none;
   border-radius: var(--radius-sm);
   font-size: 15px;
@@ -143,8 +143,8 @@
 .login-submit__spinner {
   width: 15px;
   height: 15px;
-  border: 2px solid rgba(255, 255, 255, 0.4);
-  border-top-color: #fff;
+  border: 2px solid color-mix(in srgb, var(--color-surface) 40%, transparent);
+  border-top-color: var(--color-surface);
   border-radius: 50%;
   animation: login-spin 0.7s linear infinite;
 }

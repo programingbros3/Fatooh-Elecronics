@@ -63,6 +63,22 @@ export interface SalesReportResult {
   buckets: SalesReportBucket[]
 }
 
+export interface TopBottomProductRow {
+  item_id: number
+  name: string
+  category_name: string
+  quantitySold: number // صافي الكمية المباعة بالفترة (المباع ناقص المرتجع)
+  revenue: number // صافي الإيراد بالفترة، قبل خصم الفاتورة
+  profit: number
+}
+
+export interface TopBottomProductsResult {
+  limit: number
+  totalProducts: number
+  top: TopBottomProductRow[] // تنازليًا بـ quantitySold
+  bottom: TopBottomProductRow[] // تصاعديًا بـ quantitySold (الأسوأ أولاً)
+}
+
 export type MaintenanceReportStatusBreakdown = Record<MaintenanceStatus, number>
 
 export interface MaintenanceReportResult {

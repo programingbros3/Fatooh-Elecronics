@@ -41,8 +41,8 @@
 }
 
 .receive-stock-modal__submit-error {
-  background-color: #fef2f2;
-  border: 1px solid #fecaca;
+  background-color: color-mix(in srgb, var(--color-danger) 8%, transparent);
+  border: 1px solid var(--color-danger);
   color: var(--color-danger);
   font-size: 13px;
   padding: 10px 12px;
@@ -73,7 +73,7 @@
 .receive-stock-modal__save {
   padding: 10px 24px;
   background-color: var(--color-accent);
-  color: #fff;
+  color: var(--color-surface);
   border: none;
   border-radius: var(--radius-sm);
   font-size: 14px;

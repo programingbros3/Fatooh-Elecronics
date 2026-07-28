@@ -41,14 +41,14 @@
 
 .inventory-page__receive-btn:hover {
   background-color: var(--color-accent);
-  color: #fff;
+  color: var(--color-surface);
 }
 
 .inventory-page__add-btn {
   white-space: nowrap;
   padding: 10px 18px;
   background-color: var(--color-accent);
-  color: #fff;
+  color: var(--color-surface);
   border: none;
   border-radius: var(--radius-sm);
   font-size: 14px;
@@ -118,5 +118,5 @@
 
 .inventory-table__edit:hover {
   background-color: var(--color-accent);
-  color: #fff;
+  color: var(--color-surface);
 }

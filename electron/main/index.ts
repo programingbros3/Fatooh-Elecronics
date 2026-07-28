@@ -3,6 +3,7 @@ import { app, BrowserWindow, shell } from 'electron'
 import { getDb } from './db/connection'
 import { runMigrations } from './db/migrate'
 import { registerIpcHandlers } from './ipc'
+import { runAutoBackupIfNeeded } from './backup'
 
 process.on('uncaughtException', (err) => {
   console.error('[main] uncaughtException:', err)
@@ -14,7 +15,7 @@ process.on('unhandledRejection', (reason) => {
 
 const isDev = !app.isPackaged
 
-function createWindow(): void {
+function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -46,6 +47,8 @@ function createWindow(): void {
   } else {
     win.loadFile(path.join(__dirname, '../renderer/index.html'))
   }
+
+  return win
 }
 
 app
@@ -55,7 +58,16 @@ app
     runMigrations(db)
     registerIpcHandlers(db)
 
-    createWindow()
+    const win = createWindow()
+
+    // النسخة الاحتياطية التلقائية اليومية: بتنطلق بعد ما تخلص النافذة تحميلها، وبلا
+    // await - فما بتأخّر الإقلاع ولا بتأجّل ظهور الواجهة. runAutoBackupIfNeeded بتفحص
+    // بنفسها إذا اليوم إله نسخة تلقائية ناجحة أصلاً وبتخرج فورًا، وبتبلع كل أخطائها
+    // داخليًا (النسخ الاحتياطي ما بيصير يوقّف التطبيق). التسجيل هون على أول نافذة بس،
+    // مش داخل createWindow، حتى ما تعيد 'activate' تشغيله بلا داعي.
+    win.webContents.once('did-finish-load', () => {
+      void runAutoBackupIfNeeded(db)
+    })
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
