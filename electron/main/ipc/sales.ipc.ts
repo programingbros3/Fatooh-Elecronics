@@ -3,6 +3,8 @@ import type Database from 'better-sqlite3'
 import { handleIpc, BusinessError } from './helpers'
 import { getItemById, adjustItemQuantity } from './inventory.ipc'
 import { recordTransaction, type TransactionPaymentMethod } from './transactions.ipc'
+import type { WarrantyRecord } from './maintenance.ipc'
+import { computeWarrantyEndDate, WARRANTY_UNITS, type CreateWarrantyData } from '../utils/warranty'
 
 // نفس طريقة الدفع المستخدمة بجدول transactions - بنعيد تصديرها باسم مفهوم بسياق المبيعات
 // بدل ما نعرّف نسخة تانية من ('cash' | 'visa') ممكن تفترق عنها بالمستقبل
@@ -31,10 +33,13 @@ export interface InvoiceItem {
   line_total: number
 }
 
-// بند فاتورة كما يُعرض بشاشة التفاصيل: اسم الصنف + الكمية المرتجعة منه سابقًا
+// بند فاتورة كما يُعرض بشاشة التفاصيل: اسم الصنف + الكمية المرتجعة منه سابقًا + ضمانه إن وُجد
+// (ضمان بند البيع مربوط بـ invoice_item_id، مستقل تمامًا عن ضمان الصيانة اللي مربوط
+// بـ maintenance_request_id - انظر "الفصل بين المسارين" بقسم Maintenance Module بالسمري)
 export interface InvoiceItemDetails extends InvoiceItem {
   item_name: string
   returned_quantity: number
+  warranty: WarrantyRecord | null
 }
 
 export interface ReturnRecord {
@@ -68,6 +73,8 @@ export interface CreateInvoiceItemData {
   item_id: number
   quantity: number
   price_type: PriceType
+  // ضمان اختياري على هذا السطر تحديدًا - يُدرج بـ warranties(source_type='sale', invoice_item_id)
+  warranty?: CreateWarrantyData
 }
 
 export interface CreateInvoiceData {
@@ -75,6 +82,7 @@ export interface CreateInvoiceData {
   payment_method: PaymentMethod
   default_price_type: PriceType
   discount_amount?: number // خصم مبلغ ثابت على كامل الفاتورة
+  created_by?: number // id المستخدم اللي أنشأ الفاتورة - من AuthUser بالواجهة
 }
 
 export interface CreateReturnItemData {
@@ -83,7 +91,8 @@ export interface CreateReturnItemData {
 }
 
 // تقريب لخانتين عشريتين - الأسعار REAL بقاعدة البيانات وجمع الكسور بيراكم فروقات صغيرة
-function roundMoney(value: number): number {
+// مُصدَّرة لأن reports.ipc.ts (تقرير الأرباح) بتستوردها بدل ما تكرر نفس الدالة
+export function roundMoney(value: number): number {
   return Math.round(value * 100) / 100
 }
 
@@ -110,11 +119,25 @@ function getInvoiceRow(db: Database.Database, id: number): Invoice {
   return invoice
 }
 
-// بنود الفاتورة مع اسم الصنف ومجموع الكميات المرتجعة منه.
+// صف خام من الاستعلام أدناه: أعمدة invoice_items + item_name + returned_quantity
+// بادئة warranty_ لأعمدة الضمان (LEFT JOIN فبتضل NULL لو ما في ضمان على هالسطر)
+interface RawInvoiceLineRow extends Omit<InvoiceItemDetails, 'warranty'> {
+  warranty_id: number | null
+  warranty_source_type: WarrantyRecord['source_type'] | null
+  warranty_invoice_item_id: number | null
+  warranty_maintenance_operation_id: number | null
+  warranty_maintenance_request_id: number | null
+  warranty_duration_value: number | null
+  warranty_duration_unit: WarrantyRecord['duration_unit'] | null
+  warranty_start_date: string | null
+  warranty_end_date: string | null
+}
+
+// بنود الفاتورة مع اسم الصنف ومجموع الكميات المرتجعة منه وضمان كل سطر إن وُجد.
 // ملاحظة: الربط بالمرتجعات بيتم بـ item_id، ولهيك createInvoice بيمنع تكرار نفس الصنف
 // بأكثر من سطر بالفاتورة الواحدة - وإلا ما بنعرف المرتجع لأي سطر يتبع.
 function getInvoiceLines(db: Database.Database, invoiceId: number): InvoiceItemDetails[] {
-  return db
+  const rows = db
     .prepare(
       `SELECT
          ii.*,
@@ -123,13 +146,56 @@ function getInvoiceLines(db: Database.Database, invoiceId: number): InvoiceItemD
            (SELECT SUM(r.quantity) FROM returns r
              WHERE r.original_invoice_id = ii.invoice_id AND r.item_id = ii.item_id),
            0
-         ) AS returned_quantity
+         ) AS returned_quantity,
+         w.id AS warranty_id,
+         w.source_type AS warranty_source_type,
+         w.invoice_item_id AS warranty_invoice_item_id,
+         w.maintenance_operation_id AS warranty_maintenance_operation_id,
+         w.maintenance_request_id AS warranty_maintenance_request_id,
+         w.duration_value AS warranty_duration_value,
+         w.duration_unit AS warranty_duration_unit,
+         w.start_date AS warranty_start_date,
+         w.end_date AS warranty_end_date
        FROM invoice_items ii
        JOIN items i ON i.id = ii.item_id
+       LEFT JOIN warranties w ON w.source_type = 'sale' AND w.invoice_item_id = ii.id
        WHERE ii.invoice_id = ?
        ORDER BY ii.id`
     )
-    .all(invoiceId) as InvoiceItemDetails[]
+    .all(invoiceId) as RawInvoiceLineRow[]
+
+  return rows.map((row) => {
+    const {
+      warranty_id,
+      warranty_source_type,
+      warranty_invoice_item_id,
+      warranty_maintenance_operation_id,
+      warranty_maintenance_request_id,
+      warranty_duration_value,
+      warranty_duration_unit,
+      warranty_start_date,
+      warranty_end_date,
+      ...line
+    } = row
+
+    return {
+      ...line,
+      warranty:
+        warranty_id === null
+          ? null
+          : {
+              id: warranty_id,
+              source_type: warranty_source_type as WarrantyRecord['source_type'],
+              invoice_item_id: warranty_invoice_item_id,
+              maintenance_operation_id: warranty_maintenance_operation_id,
+              maintenance_request_id: warranty_maintenance_request_id,
+              duration_value: warranty_duration_value as number,
+              duration_unit: warranty_duration_unit as WarrantyRecord['duration_unit'],
+              start_date: warranty_start_date as string,
+              end_date: warranty_end_date as string
+            }
+    }
+  })
 }
 
 function getInvoiceDetails(db: Database.Database, invoiceId: number): InvoiceDetails {
@@ -171,6 +237,17 @@ function createInvoice(db: Database.Database, data: CreateInvoiceData): InvoiceD
       const unitPrice =
         line.price_type === 'wholesale' ? item.wholesale_price : item.retail_price
 
+      // نفس منطق التحقق الموجود بـ markDelivered بوحدة الصيانة بالضبط (main/ipc/maintenance.ipc.ts)
+      if (line.warranty) {
+        const { durationValue, durationUnit } = line.warranty
+        if (!Number.isInteger(durationValue) || durationValue <= 0) {
+          throw new BusinessError('مدة الضمان لازم تكون رقم صحيح أكبر من صفر')
+        }
+        if (!WARRANTY_UNITS.includes(durationUnit)) {
+          throw new BusinessError('وحدة مدة الضمان غير صالحة')
+        }
+      }
+
       return {
         ...line,
         unit_price: unitPrice,
@@ -186,19 +263,19 @@ function createInvoice(db: Database.Database, data: CreateInvoiceData): InvoiceD
 
     const total = roundMoney(subtotal - discount)
 
-    // created_by = null: جلسة الدخول بالواجهة بتحمل الاسم الكامل بس بدون id مستخدم
     const invoiceResult = db
       .prepare(
         `INSERT INTO invoices
            (invoice_number, default_price_type, payment_method, discount_amount, total_amount, created_by)
-         VALUES (?, ?, ?, ?, ?, NULL)`
+         VALUES (?, ?, ?, ?, ?, ?)`
       )
       .run(
         nextInvoiceNumber(db),
         data.default_price_type,
         data.payment_method,
         discount,
-        total
+        total,
+        data.created_by ?? null
       )
 
     const invoiceId = Number(invoiceResult.lastInsertRowid)
@@ -209,8 +286,20 @@ function createInvoice(db: Database.Database, data: CreateInvoiceData): InvoiceD
        VALUES (?, ?, ?, ?, ?, 0, ?)`
     )
 
+    // source_type='sale' + invoice_item_id هو مسار ضمان المبيعات - مستقل تمامًا عن
+    // maintenance_request_id تبع الصيانة (انظر "الفصل بين المسارين" بقسم Maintenance Module بالسمري)
+    const insertWarranty = db.prepare(
+      `INSERT INTO warranties
+         (source_type, invoice_item_id, maintenance_operation_id, maintenance_request_id,
+          duration_value, duration_unit, start_date, end_date)
+       VALUES ('sale', ?, NULL, NULL, ?, ?, ?, ?)`
+    )
+
+    // date('now') بتوقيت UTC، نفس مرجع باقي تواريخ المشروع - بتتحمّل مرة وحدة بس لو احتجناها فعلًا
+    let warrantyToday: string | null = null
+
     for (const line of lines) {
-      insertLine.run(
+      const lineResult = insertLine.run(
         invoiceId,
         line.item_id,
         line.quantity,
@@ -220,13 +309,26 @@ function createInvoice(db: Database.Database, data: CreateInvoiceData): InvoiceD
       )
       // خصم الكمية من المخزون عبر وحدة المخزون - بترمي BusinessError لو الكمية ما بتكفي
       adjustItemQuantity(db, line.item_id, -line.quantity)
+
+      if (line.warranty) {
+        if (warrantyToday === null) {
+          warrantyToday = (
+            db.prepare("SELECT date('now') AS today").get() as { today: string }
+          ).today
+        }
+
+        insertWarranty.run(
+          Number(lineResult.lastInsertRowid),
+          line.warranty.durationValue,
+          line.warranty.durationUnit,
+          warrantyToday,
+          computeWarrantyEndDate(warrantyToday, line.warranty)
+        )
+      }
     }
 
     // السجل الموحّد اللي بيعتمد عليه الجرد اليومي - ممنوع حساب مجاميع الكاش خارجه
     recordTransaction(db, 'sale', total, data.payment_method, invoiceId)
-
-    // TODO (خارج نطاق اليوم): الضمان على بنود البيع - يُدرج هون صف بجدول warranties
-    // لكل بند إله ضمان (source_type='sale', invoice_item_id) بعد ما تتبني واجهة إدخال الضمان.
 
     return invoiceId
   })
@@ -237,7 +339,8 @@ function createInvoice(db: Database.Database, data: CreateInvoiceData): InvoiceD
 function createReturn(
   db: Database.Database,
   invoiceId: number,
-  items: CreateReturnItemData[]
+  items: CreateReturnItemData[],
+  createdBy?: number
 ): InvoiceDetails {
   const run = db.transaction((): void => {
     if (!items || items.length === 0) {
@@ -256,7 +359,7 @@ function createReturn(
     const insertReturn = db.prepare(
       `INSERT INTO returns
          (original_invoice_id, item_id, quantity, price_type, amount, created_by)
-       VALUES (?, ?, ?, ?, ?, NULL)`
+       VALUES (?, ?, ?, ?, ?, ?)`
     )
 
     const seenItemIds = new Set<number>()
@@ -285,7 +388,14 @@ function createReturn(
       const amount = roundMoney((line.line_total / line.quantity) * returned.quantity * netRatio)
       totalRefund = roundMoney(totalRefund + amount)
 
-      insertReturn.run(invoiceId, line.item_id, returned.quantity, line.price_type, amount)
+      insertReturn.run(
+        invoiceId,
+        line.item_id,
+        returned.quantity,
+        line.price_type,
+        amount,
+        createdBy ?? null
+      )
       // إرجاع الكمية للمخزون عبر وحدة المخزون
       adjustItemQuantity(db, line.item_id, returned.quantity)
     }
@@ -335,7 +445,9 @@ export function registerSalesIpc(db: Database.Database): void {
     handleIpc<InvoiceDetails>(() => getInvoiceDetails(db, id))
   )
 
-  ipcMain.handle('sales:createReturn', (_event, invoiceId: number, items: CreateReturnItemData[]) =>
-    handleIpc<InvoiceDetails>(() => createReturn(db, invoiceId, items))
+  ipcMain.handle(
+    'sales:createReturn',
+    (_event, invoiceId: number, items: CreateReturnItemData[], createdBy?: number) =>
+      handleIpc<InvoiceDetails>(() => createReturn(db, invoiceId, items, createdBy))
   )
 }

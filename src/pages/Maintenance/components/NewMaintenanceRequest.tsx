@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { CreateMaintenanceRequestData } from '../../../types/maintenance'
 import type { PriceType } from '../../../types/shared'
+import { useAuth } from '../../../context/AuthContext'
 import { useToast } from '../../../context/ToastContext'
 import { unwrapOrThrow } from '../../../utils/ipcResult'
 import { PRICE_TYPE_LABEL } from '../status'
@@ -16,6 +17,7 @@ interface NewMaintenanceRequestProps {
 export default function NewMaintenanceRequest({
   onRequestCreated
 }: NewMaintenanceRequestProps): JSX.Element {
+  const { user } = useAuth()
   const { showSuccess } = useToast()
   const [customerName, setCustomerName] = useState('')
   const [customerPhone, setCustomerPhone] = useState('')
@@ -68,7 +70,8 @@ export default function NewMaintenanceRequest({
       device_name: deviceName.trim(),
       issue_description: issueDescription.trim() || null,
       min_price: minPrice.trim() === '' ? 0 : Number(minPrice),
-      price_type: priceType
+      price_type: priceType,
+      created_by: user?.id
     }
 
     setSaving(true)

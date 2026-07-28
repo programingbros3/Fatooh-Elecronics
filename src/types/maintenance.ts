@@ -80,6 +80,7 @@ export interface CreateMaintenanceRequestData {
   issue_description?: string | null
   min_price?: number
   price_type?: PriceType
+  created_by?: number
 }
 
 export interface CreateMaintenanceOperationData {

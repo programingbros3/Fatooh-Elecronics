@@ -1,0 +1,146 @@
+.inventory-status-report__toolbar {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.inventory-status-report__filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.inventory-status-report__hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.inventory-status-report__select {
+  padding: 10px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  font-size: 14px;
+  align-self: flex-start;
+}
+
+.inventory-status-report__actions {
+  display: flex;
+  gap: 8px;
+  align-self: flex-start;
+  margin-inline-start: auto;
+}
+
+.inventory-status-report__actions button {
+  white-space: nowrap;
+  padding: 10px 16px;
+  background-color: transparent;
+  color: var(--color-accent);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.inventory-status-report__actions button:hover:not(:disabled) {
+  background-color: var(--color-accent);
+  color: #fff;
+}
+
+.inventory-status-report__actions button:disabled {
+  opacity: 0.5;
+}
+
+.inventory-status-report__summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.inventory-status-report__card {
+  flex: 1;
+  min-width: 140px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+
+.inventory-status-report__card-label {
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.inventory-status-report__card-value {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--color-primary);
+}
+
+.inventory-status-report__card--success .inventory-status-report__card-value {
+  color: var(--color-success);
+}
+
+.inventory-status-report__card--warning .inventory-status-report__card-value {
+  color: var(--color-warning);
+}
+
+.inventory-status-report__card--danger .inventory-status-report__card-value {
+  color: var(--color-danger);
+}
+
+.inventory-status-report__state {
+  padding: 48px 0;
+  text-align: center;
+  color: var(--color-text-muted);
+  font-size: 14px;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.inventory-status-report__table {
+  width: 100%;
+  border-collapse: collapse;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.inventory-status-report__table th,
+.inventory-status-report__table td {
+  padding: 12px 16px;
+  text-align: right;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.inventory-status-report__table th {
+  color: var(--color-text-muted);
+  font-weight: 700;
+}
+
+.inventory-status-report__table tr:hover {
+  background-color: var(--color-bg);
+}
+
+.inventory-status-report__price {
+  display: inline-block;
+  min-width: 56px;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  color: var(--color-text-muted);
+  letter-spacing: 1px;
+}

@@ -17,10 +17,16 @@ import type {
   CreateMaintenanceOperationData,
   DeliverMaintenanceData
 } from './maintenance'
+import type {
+  InventoryStatusFilters,
+  InventoryStatusResult,
+  ProfitReportResult,
+  SalesReportResult,
+  MaintenanceReportResult
+} from './reports'
 
 export interface AuthUser {
   id: number
-  username: string
   full_name: string
 }
 
@@ -34,7 +40,7 @@ declare global {
   interface Window {
     api: {
       auth: {
-        login: (username: string, password: string) => Promise<IpcResult<LoginResult>>
+        login: (password: string) => Promise<IpcResult<LoginResult>>
       }
       settings: {
         get: (key: string) => Promise<IpcResult<string | null>>
@@ -65,7 +71,8 @@ declare global {
         getInvoiceById: (id: number) => Promise<IpcResult<InvoiceDetails>>
         createReturn: (
           invoiceId: number,
-          items: CreateReturnItemData[]
+          items: CreateReturnItemData[],
+          createdBy?: number
         ) => Promise<IpcResult<InvoiceDetails>>
       }
       maintenance: {
@@ -86,6 +93,19 @@ declare global {
           requestId: number,
           data: DeliverMaintenanceData
         ) => Promise<IpcResult<MaintenanceRequestDetails>>
+      }
+      reports: {
+        getInventoryStatus: (
+          filters?: InventoryStatusFilters
+        ) => Promise<IpcResult<InventoryStatusResult>>
+        getProfitReport: (from: string, to: string) => Promise<IpcResult<ProfitReportResult>>
+        getSalesReport: (from: string, to: string) => Promise<IpcResult<SalesReportResult>>
+        getMaintenanceReport: (
+          from: string,
+          to: string
+        ) => Promise<IpcResult<MaintenanceReportResult>>
+        exportPdf: (filename: string, htmlContent: string) => Promise<IpcResult<void>>
+        exportExcel: (filename: string, buffer: ArrayBuffer) => Promise<IpcResult<void>>
       }
     }
   }

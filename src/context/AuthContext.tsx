@@ -4,7 +4,7 @@ import { unwrapOrThrow } from '../utils/ipcResult'
 
 interface AuthContextValue {
   user: AuthUser | null
-  login: (username: string, password: string) => Promise<{ success: boolean; message?: string }>
+  login: (password: string) => Promise<{ success: boolean; message?: string }>
   logout: () => void
 }
 
@@ -13,9 +13,9 @@ const AuthContext = createContext<AuthContextValue | null>(null)
 export function AuthProvider({ children }: { children: ReactNode }): JSX.Element {
   const [user, setUser] = useState<AuthUser | null>(null)
 
-  const login = useCallback(async (username: string, password: string) => {
+  const login = useCallback(async (password: string) => {
     try {
-      const result = unwrapOrThrow(await window.api.auth.login(username, password))
+      const result = unwrapOrThrow(await window.api.auth.login(password))
       if (result.success && result.user) {
         setUser(result.user)
         return { success: true }

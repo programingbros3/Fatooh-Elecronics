@@ -1,0 +1,64 @@
+.date-range-filter {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.date-range-filter__modes {
+  display: flex;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.date-range-filter__mode-btn {
+  padding: 9px 16px;
+  background-color: var(--color-surface);
+  color: var(--color-text-muted);
+  border: none;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.date-range-filter__mode-btn:hover {
+  background-color: var(--color-surface-alt);
+}
+
+.date-range-filter__mode-btn--active,
+.date-range-filter__mode-btn--active:hover {
+  background-color: var(--color-accent);
+  color: var(--color-surface);
+}
+
+.date-range-filter__field {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.date-range-filter__field input {
+  padding: 9px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  font-size: 14px;
+}
+
+.date-range-filter__field input[type='number'] {
+  width: 100px;
+}
+
+.date-range-filter__date-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.date-range-filter__date-field label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-muted);
+}

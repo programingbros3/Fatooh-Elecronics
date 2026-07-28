@@ -81,6 +81,27 @@
   color: var(--color-text-muted);
 }
 
+.invoice-details__warranty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  background-color: var(--color-surface-alt);
+  border-radius: var(--radius-sm);
+}
+
+.invoice-details__warranty-remaining {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.invoice-details__warranty-dates {
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
 .invoice-details__line-return {
   display: flex;
   align-items: center;

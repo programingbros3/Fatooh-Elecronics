@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import type { Item, ItemStatus } from '../../../types/inventory'
 import type { CreateInvoiceData } from '../../../types/sales'
-import type { PriceType, PaymentMethod } from '../../../types/shared'
+import type { PriceType, PaymentMethod, WarrantyUnit } from '../../../types/shared'
 import Badge, { type BadgeVariant } from '../../../components/shared/Badge'
 import ItemPicker from '../../../components/shared/ItemPicker'
+import { useAuth } from '../../../context/AuthContext'
 import { useToast } from '../../../context/ToastContext'
 import { unwrapOrThrow } from '../../../utils/ipcResult'
 import { getItemStatus } from '../../../utils/inventory'
@@ -32,12 +33,23 @@ const PAYMENT_METHOD_LABEL: Record<PaymentMethod, string> = {
   visa: 'فيزا'
 }
 
-// سطر بسلة البيع - صنف واحد بكمية ونوع سعر خاصين فيه
-// (نوع السعر بيورث من نوع الزبون وقت الإضافة، وبينعدل يدويًا كاستثناء لهالسطر لحاله)
+const WARRANTY_UNIT_LABEL: Record<WarrantyUnit, string> = {
+  day: 'يوم',
+  week: 'أسبوع',
+  month: 'شهر',
+  year: 'سنة'
+}
+
+// سطر بسلة البيع - صنف واحد بكمية ونوع سعر خاصين فيه، وضمان اختياري خاص فيه هو كمان
+// (نوع السعر بيورث من نوع الزبون وقت الإضافة، وبينعدل يدويًا كاستثناء لهالسطر لحاله.
+// الضمان دايمًا بمستوى السطر - مافي "ضمان الفاتورة ككل"، لأن الجدول مربوط بـ invoice_item_id)
 interface CartLine {
   item: Item
   quantity: number
   priceType: PriceType
+  hasWarranty: boolean
+  warrantyDurationValue: string
+  warrantyDurationUnit: WarrantyUnit
 }
 
 function unitPriceOf(item: Item, priceType: PriceType): number {
@@ -49,6 +61,7 @@ interface NewSaleProps {
 }
 
 export default function NewSale({ onInvoiceCreated }: NewSaleProps): JSX.Element {
+  const { user } = useAuth()
   const { showSuccess, showError } = useToast()
   const [lines, setLines] = useState<CartLine[]>([])
   const [defaultPriceType, setDefaultPriceType] = useState<PriceType>('retail')
@@ -83,7 +96,17 @@ export default function NewSale({ onInvoiceCreated }: NewSaleProps): JSX.Element
 
     const existing = lines.find((line) => line.item.id === item.id)
     if (!existing) {
-      setLines((prev) => [...prev, { item, quantity: 1, priceType: defaultPriceType }])
+      setLines((prev) => [
+        ...prev,
+        {
+          item,
+          quantity: 1,
+          priceType: defaultPriceType,
+          hasWarranty: false,
+          warrantyDurationValue: '1',
+          warrantyDurationUnit: 'month'
+        }
+      ])
       return
     }
 
@@ -133,6 +156,28 @@ export default function NewSale({ onInvoiceCreated }: NewSaleProps): JSX.Element
     )
   }
 
+  function toggleLineWarranty(itemId: number, hasWarranty: boolean): void {
+    setLines((prev) =>
+      prev.map((line) => (line.item.id === itemId ? { ...line, hasWarranty } : line))
+    )
+  }
+
+  function updateLineWarrantyDuration(itemId: number, value: string): void {
+    setLines((prev) =>
+      prev.map((line) =>
+        line.item.id === itemId ? { ...line, warrantyDurationValue: value } : line
+      )
+    )
+  }
+
+  function updateLineWarrantyUnit(itemId: number, unit: WarrantyUnit): void {
+    setLines((prev) =>
+      prev.map((line) =>
+        line.item.id === itemId ? { ...line, warrantyDurationUnit: unit } : line
+      )
+    )
+  }
+
   function removeLine(itemId: number): void {
     setLines((prev) => prev.filter((line) => line.item.id !== itemId))
   }
@@ -154,6 +199,14 @@ export default function NewSale({ onInvoiceCreated }: NewSaleProps): JSX.Element
       if (line.quantity > line.item.quantity) {
         return `الكمية المتوفرة من "${line.item.name}" هي ${formatQuantity(line.item.quantity)} فقط`
       }
+
+      // نفس تحقق الضمان الموجود بـ DeliverRequestModal.tsx بوحدة الصيانة بالضبط
+      if (line.hasWarranty) {
+        const duration = Number(line.warrantyDurationValue)
+        if (!Number.isInteger(duration) || duration <= 0) {
+          return `مدة ضمان "${line.item.name}" لازم تكون رقم صحيح أكبر من صفر`
+        }
+      }
     }
 
     if (!isDiscountValid) return 'قيمة الخصم لازم تكون رقم صفر أو أكثر'
@@ -173,11 +226,18 @@ export default function NewSale({ onInvoiceCreated }: NewSaleProps): JSX.Element
       items: lines.map((line) => ({
         item_id: line.item.id,
         quantity: line.quantity,
-        price_type: line.priceType
+        price_type: line.priceType,
+        warranty: line.hasWarranty
+          ? {
+              durationValue: Number(line.warrantyDurationValue),
+              durationUnit: line.warrantyDurationUnit
+            }
+          : undefined
       })),
       payment_method: paymentMethod,
       default_price_type: defaultPriceType,
-      discount_amount: discountValue
+      discount_amount: discountValue,
+      created_by: user?.id
     }
 
     setSaving(true)
@@ -248,6 +308,7 @@ export default function NewSale({ onInvoiceCreated }: NewSaleProps): JSX.Element
               <th>سعر الوحدة</th>
               <th>الكمية</th>
               <th>الإجمالي</th>
+              <th>الضمان</th>
               <th></th>
             </tr>
           </thead>
@@ -293,6 +354,46 @@ export default function NewSale({ onInvoiceCreated }: NewSaleProps): JSX.Element
                     />
                   </td>
                   <td>{formatCurrency(line.quantity * unitPrice)}</td>
+                  <td>
+                    <label className="new-sale__warranty-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={line.hasWarranty}
+                        onChange={(e) => toggleLineWarranty(line.item.id, e.target.checked)}
+                      />
+                      <span>ضمان</span>
+                    </label>
+
+                    {line.hasWarranty && (
+                      <div className="new-sale__warranty">
+                        <input
+                          type="number"
+                          min="1"
+                          step="1"
+                          className="new-sale__warranty-duration"
+                          value={line.warrantyDurationValue}
+                          onChange={(e) =>
+                            updateLineWarrantyDuration(line.item.id, e.target.value)
+                          }
+                          aria-label="مدة الضمان"
+                        />
+                        <select
+                          className="new-sale__warranty-unit"
+                          value={line.warrantyDurationUnit}
+                          onChange={(e) =>
+                            updateLineWarrantyUnit(line.item.id, e.target.value as WarrantyUnit)
+                          }
+                          aria-label="وحدة مدة الضمان"
+                        >
+                          {(Object.keys(WARRANTY_UNIT_LABEL) as WarrantyUnit[]).map((unit) => (
+                            <option key={unit} value={unit}>
+                              {WARRANTY_UNIT_LABEL[unit]}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </td>
                   <td>
                     <button
                       type="button"

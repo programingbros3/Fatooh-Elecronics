@@ -3,6 +3,12 @@ import type Database from 'better-sqlite3'
 import { handleIpc, BusinessError } from './helpers'
 import { getItemById, adjustItemQuantity } from './inventory.ipc'
 import { recordTransaction, type TransactionPaymentMethod } from './transactions.ipc'
+import {
+  computeWarrantyEndDate,
+  WARRANTY_UNITS,
+  type WarrantyUnit,
+  type CreateWarrantyData
+} from '../utils/warranty'
 
 // نفس طريقة الدفع ونوع السعر المستخدمين بوحدة المبيعات - معرّفين بمكان واحد بالمشروع
 // وبنعيد تصديرهم من هون بسياق الصيانة بدل نسخة تانية ممكن تفترق عنهم بالمستقبل
@@ -15,7 +21,9 @@ export type PriceType = 'wholesale' | 'retail'
 // بيتطلب إعادة بناء الجدول كامل، وما بيستاهل لمجرد تسمية حالة.
 export type MaintenanceStatus = 'in_progress' | 'repaired' | 'failed' | 'delivered'
 
-export type WarrantyUnit = 'day' | 'week' | 'month' | 'year'
+// WarrantyUnit وCreateWarrantyData وcomputeWarrantyEndDate صارت بـ ../utils/warranty
+// (مشتركة مع sales.ipc.ts)، وبنعيد تصديرهم من هون لأن preload/index.ts بيستوردهم من هذا الملف
+export type { WarrantyUnit, CreateWarrantyData }
 
 export interface MaintenanceRequest {
   id: number
@@ -79,6 +87,7 @@ export interface CreateMaintenanceRequestData {
   issue_description?: string | null
   min_price?: number
   price_type?: PriceType
+  created_by?: number // id المستخدم اللي استلم الجهاز - من AuthUser بالواجهة
 }
 
 export interface CreateMaintenanceOperationData {
@@ -91,20 +100,11 @@ export interface CreateMaintenanceOperationData {
   linked_item_quantity?: number | null
 }
 
-// مدخلات الضمان من الواجهة: المدة ووحدتها بس.
-// تاريخ البدء بيتحدد بالسيرفر لحظة التسليم، وتاريخ الانتهاء محسوب منه - ما بينبعثوا من الواجهة.
-export interface CreateWarrantyData {
-  durationValue: number
-  durationUnit: WarrantyUnit
-}
-
 export interface DeliverMaintenanceData {
   final_amount: number
   payment_method: PaymentMethod
   warranty?: CreateWarrantyData | null
 }
-
-const WARRANTY_UNITS: readonly WarrantyUnit[] = ['day', 'week', 'month', 'year']
 
 // تقريب لخانتين عشريتين - نفس سبب roundMoney بوحدة المبيعات (الأعمدة REAL)
 function roundMoney(value: number): number {
@@ -121,32 +121,6 @@ function assertMoney(value: number, label: string): number {
 function normalizeText(value: string | null | undefined): string | null {
   const trimmed = value?.trim()
   return trimmed ? trimmed : null
-}
-
-// حساب تاريخ انتهاء الضمان بنفس منطق src/utils/warranty.ts بالضبط
-// (مكرّر عن قصد: src و electron مشروعين TypeScript منفصلين وما بيصير main يستورد من renderer)
-// بيشتغل على تاريخ بصيغة YYYY-MM-DD وبيرجع نفس الصيغة، فبتنقرأ محليًا بالواجهة بدون انزياح يوم
-function computeWarrantyEndDate(startDate: string, warranty: CreateWarrantyData): string {
-  const [year, month, day] = startDate.split('-').map(Number)
-  const end = new Date(year, month - 1, day)
-
-  switch (warranty.durationUnit) {
-    case 'day':
-      end.setDate(end.getDate() + warranty.durationValue)
-      break
-    case 'week':
-      end.setDate(end.getDate() + warranty.durationValue * 7)
-      break
-    case 'month':
-      end.setMonth(end.getMonth() + warranty.durationValue)
-      break
-    case 'year':
-      end.setFullYear(end.getFullYear() + warranty.durationValue)
-      break
-  }
-
-  const pad = (value: number): string => String(value).padStart(2, '0')
-  return `${end.getFullYear()}-${pad(end.getMonth() + 1)}-${pad(end.getDate())}`
 }
 
 function getRequestRow(db: Database.Database, id: number): MaintenanceRequest {
@@ -197,7 +171,7 @@ function createRequest(
     .prepare(
       `INSERT INTO maintenance_requests
          (customer_name, customer_phone, device_name, issue_description, price_type, min_price, status, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, 'in_progress', NULL)`
+       VALUES (?, ?, ?, ?, ?, ?, 'in_progress', ?)`
     )
     .run(
       normalizeText(data.customer_name),
@@ -205,7 +179,8 @@ function createRequest(
       deviceName,
       normalizeText(data.issue_description),
       data.price_type ?? 'retail',
-      minPrice
+      minPrice,
+      data.created_by ?? null
     )
 
   return getRequestDetails(db, Number(result.lastInsertRowid))

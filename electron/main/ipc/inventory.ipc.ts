@@ -65,6 +65,23 @@ const UPDATABLE_FIELDS: ReadonlyArray<keyof UpdateItemData> = [
   'notes',
 ]
 
+// ترجمة حالة الصنف لشرط SQL - مستخدمة بـ inventory:getItems وبـ reports:getInventoryStatus
+// (reports.ipc.ts) حتى ما يتكرر منطق available/low/out بمكانين
+export function itemStatusCondition(status: ItemStatus): string {
+  if (status === 'out') return 'quantity = 0'
+  if (status === 'low') return 'quantity > 0 AND quantity <= min_quantity'
+  return 'quantity > min_quantity'
+}
+
+// نفس منطق itemStatusCondition لكن كتصنيف صف واحد بدل شرط SQL - يُستخدم بملخص
+// تقرير حالة المخزون (reports.ipc.ts) لحساب توزيع الحالات على الأصناف المجلوبة بالجافاسكربت
+// بدل استعلام SQL منفصل لكل حالة
+export function itemStatusOf(item: Pick<Item, 'quantity' | 'min_quantity'>): ItemStatus {
+  if (item.quantity === 0) return 'out'
+  if (item.quantity <= item.min_quantity) return 'low'
+  return 'available'
+}
+
 // قراءة صنف واحد بالـ id - نقطة الوصول الوحيدة لصف items من باقي الوحدات (مبيعات، صيانة)
 // بدل ما كل وحدة تكرر نفس الاستعلام لحالها
 export function getItemById(db: Database.Database, id: number): Item | null {
@@ -116,12 +133,8 @@ export function registerInventoryIpc(db: Database.Database): void {
         params.push(term, term)
       }
 
-      if (filters?.status === 'out') {
-        conditions.push('quantity = 0')
-      } else if (filters?.status === 'low') {
-        conditions.push('quantity > 0 AND quantity <= min_quantity')
-      } else if (filters?.status === 'available') {
-        conditions.push('quantity > min_quantity')
+      if (filters?.status) {
+        conditions.push(itemStatusCondition(filters.status))
       }
 
       const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''

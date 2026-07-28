@@ -15,7 +15,6 @@ export type ItemStatus = 'available' | 'low' | 'out_of_stock'
 
 export interface User {
   id: number
-  username: string
   full_name: string
   is_active: number
   created_at: string

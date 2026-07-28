@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react'
 import type { InvoiceDetails, CreateReturnItemData } from '../../../types/sales'
+import { toWarranty } from '../../../types/sales'
 import type { PriceType, PaymentMethod } from '../../../types/shared'
 import Modal from '../../../components/shared/Modal'
 import Badge from '../../../components/shared/Badge'
 import ConfirmDialog from '../../../components/shared/ConfirmDialog'
+import { useAuth } from '../../../context/AuthContext'
 import { unwrapOrThrow } from '../../../utils/ipcResult'
-import { formatCurrency, formatDateTime, formatQuantity } from '../../../utils/format'
+import { formatCurrency, formatDate, formatDateTime, formatQuantity } from '../../../utils/format'
+import { getWarrantyStatus, getWarrantyRemaining } from '../../../utils/warranty'
 import './InvoiceDetailsModal.css'
 
 const PRICE_TYPE_LABEL: Record<PriceType, string> = {
@@ -33,6 +36,7 @@ export default function InvoiceDetailsModal({
   onClose,
   onReturned
 }: InvoiceDetailsModalProps): JSX.Element {
+  const { user } = useAuth()
   const [details, setDetails] = useState<InvoiceDetails | null>(null)
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -119,7 +123,9 @@ export default function InvoiceDetailsModal({
     setSubmitError(null)
 
     try {
-      const updated = unwrapOrThrow(await window.api.sales.createReturn(invoiceId, returnItems))
+      const updated = unwrapOrThrow(
+        await window.api.sales.createReturn(invoiceId, returnItems, user?.id)
+      )
       setDetails(updated)
       setReturnQuantities({})
       onReturned()
@@ -173,8 +179,6 @@ export default function InvoiceDetailsModal({
 
             <div className="invoice-details__section-title">بنود الفاتورة</div>
 
-            {/* TODO (خارج نطاق اليوم): عرض/إدخال ضمان لكل بند هون - جدول warranties
-                مربوط بـ invoice_item_id، والعداد بينعرض عبر getWarrantyRemaining من utils/warranty.ts */}
             <div className="invoice-details__lines">
               {details.items.map((line) => {
                 const remaining = remainingOf(line.quantity, line.returned_quantity)
@@ -193,6 +197,32 @@ export default function InvoiceDetailsModal({
                       {line.returned_quantity > 0 &&
                         ` · مرتجع: ${formatQuantity(line.returned_quantity)}`}
                     </div>
+
+                    {/* ضمان هذا البند لحاله (invoice_item_id) - مستقل تمامًا عن ضمان الصيانة
+                        اللي مربوط بـ maintenance_request_id، انظر "الفصل بين المسارين" بالسمري */}
+                    {line.warranty && (
+                      <div className="invoice-details__warranty">
+                        <Badge
+                          label={
+                            getWarrantyStatus(toWarranty(line.warranty)) === 'active'
+                              ? 'ضمان ساري'
+                              : 'ضمان منتهي'
+                          }
+                          variant={
+                            getWarrantyStatus(toWarranty(line.warranty)) === 'active'
+                              ? 'success'
+                              : 'danger'
+                          }
+                        />
+                        <span className="invoice-details__warranty-remaining">
+                          {getWarrantyRemaining(toWarranty(line.warranty))}
+                        </span>
+                        <span className="invoice-details__warranty-dates">
+                          {formatDate(line.warranty.start_date)} —{' '}
+                          {formatDate(line.warranty.end_date)}
+                        </span>
+                      </div>
+                    )}
 
                     <div className="invoice-details__line-return">
                       <label htmlFor={`return-qty-${line.item_id}`}>كمية الإرجاع</label>

@@ -28,13 +28,20 @@ import type {
   CreateWarrantyData,
   DeliverMaintenanceData
 } from '../main/ipc/maintenance.ipc'
+import type {
+  InventoryStatusFilters,
+  InventoryStatusResult,
+  ProfitReportResult,
+  SalesReportResult,
+  MaintenanceReportResult
+} from '../main/ipc/reports.ipc'
 
 // واجهة آمنة محدودة تُعرض للـ Renderer فقط - كل قناة IPC جديدة لازم تُضاف هون بشكل صريح
 // كل استدعاء بيرجع IpcResult<T> موحّد - راجع electron/main/ipc/helpers.ts
 const api = {
   auth: {
-    login: (username: string, password: string): Promise<IpcResult<LoginResult>> =>
-      ipcRenderer.invoke('auth:login', { username, password })
+    login: (password: string): Promise<IpcResult<LoginResult>> =>
+      ipcRenderer.invoke('auth:login', { password })
   },
   settings: {
     get: (key: string): Promise<IpcResult<string | null>> => ipcRenderer.invoke('settings:get', key),
@@ -79,9 +86,10 @@ const api = {
       ipcRenderer.invoke('sales:getInvoiceById', id),
     createReturn: (
       invoiceId: number,
-      items: CreateReturnItemData[]
+      items: CreateReturnItemData[],
+      createdBy?: number
     ): Promise<IpcResult<InvoiceDetails>> =>
-      ipcRenderer.invoke('sales:createReturn', invoiceId, items)
+      ipcRenderer.invoke('sales:createReturn', invoiceId, items, createdBy)
   },
   maintenance: {
     createRequest: (
@@ -107,6 +115,22 @@ const api = {
       data: DeliverMaintenanceData
     ): Promise<IpcResult<MaintenanceRequestDetails>> =>
       ipcRenderer.invoke('maintenance:markDelivered', requestId, data)
+  },
+  reports: {
+    getInventoryStatus: (
+      filters?: InventoryStatusFilters
+    ): Promise<IpcResult<InventoryStatusResult>> =>
+      ipcRenderer.invoke('reports:getInventoryStatus', filters),
+    getProfitReport: (from: string, to: string): Promise<IpcResult<ProfitReportResult>> =>
+      ipcRenderer.invoke('reports:getProfitReport', from, to),
+    getSalesReport: (from: string, to: string): Promise<IpcResult<SalesReportResult>> =>
+      ipcRenderer.invoke('reports:getSalesReport', from, to),
+    getMaintenanceReport: (from: string, to: string): Promise<IpcResult<MaintenanceReportResult>> =>
+      ipcRenderer.invoke('reports:getMaintenanceReport', from, to),
+    exportPdf: (filename: string, htmlContent: string): Promise<IpcResult<void>> =>
+      ipcRenderer.invoke('reports:exportPdf', filename, htmlContent),
+    exportExcel: (filename: string, buffer: ArrayBuffer): Promise<IpcResult<void>> =>
+      ipcRenderer.invoke('reports:exportExcel', filename, buffer)
   }
 }
 
@@ -132,7 +156,12 @@ export type {
   CreateMaintenanceRequestData,
   CreateMaintenanceOperationData,
   CreateWarrantyData,
-  DeliverMaintenanceData
+  DeliverMaintenanceData,
+  InventoryStatusFilters,
+  InventoryStatusResult,
+  ProfitReportResult,
+  SalesReportResult,
+  MaintenanceReportResult
 }
 
 export type Api = typeof api
