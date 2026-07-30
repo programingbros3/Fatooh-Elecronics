@@ -65,6 +65,8 @@ declare global {
       inventory: {
         getCategories: () => Promise<IpcResult<Category[]>>
         createCategory: (name: string) => Promise<IpcResult<Category>>
+        updateCategory: (id: number, name: string) => Promise<IpcResult<Category>>
+        deleteCategory: (id: number) => Promise<IpcResult<void>>
         getItems: (filters?: ItemFilters) => Promise<IpcResult<Item[]>>
         getItemByBarcode: (barcode: string) => Promise<IpcResult<Item | null>>
         createItem: (data: CreateItemData) => Promise<IpcResult<Item>>

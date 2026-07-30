@@ -270,7 +270,9 @@ The IPC layer is split between main handlers and the renderer-safe preload bridg
   - Handles all inventory-related IPC channels. All handlers are wrapped via `handleIpc`.
   - Exports `Category`, `Item`, `ItemStatus`, `ItemFilters`, `CreateItemData`, `UpdateItemData` — imported by `preload/index.ts`.
   - **`inventory:getCategories`** → `Category[]` sorted by name.
-  - **`inventory:createCategory(name)`** → inserts a new row into `categories` and returns it (`id` + `name`). Relies on the existing `categories.name` UNIQUE constraint (already mapped to a friendly Arabic message in `helpers.ts`) for duplicate-name rejection — no separate manual duplicate check. Throws `BusinessError` if `name` is empty/whitespace-only. **There is no standalone category-management screen** — this handler exists solely to back the inline "+ إضافة تصنيف جديد" flow inside `ItemFormModal` (see below).
+  - **`inventory:createCategory(name)`** → inserts a new row into `categories` and returns it (`id` + `name`). Relies on the existing `categories.name` UNIQUE constraint (already mapped to a friendly Arabic message in `helpers.ts`) for duplicate-name rejection — no separate manual duplicate check. Throws `BusinessError` if `name` is empty/whitespace-only. Two consumers now: the inline "+ إضافة تصنيف جديد" flow inside `ItemFormModal`, and the standalone `CategoriesModal` (see below).
+  - **`inventory:updateCategory(id, name)`** → renames a category (`UPDATE categories SET name = ?`) and returns the updated row. Same trim/empty validation as `createCategory`; the same `categories.name` UNIQUE mapping in `helpers.ts` rejects a rename onto an existing name.
+  - **`inventory:deleteCategory(id)`** → deletes a category row, but only if no `items` row still references it (`SELECT COUNT(*) FROM items WHERE category_id = ?`); otherwise throws `BusinessError('لا يمكن حذف الفئة لارتباطها بأصناف موجودة')`. Mirrors `inventory:deleteItem`'s referential-integrity-guard pattern one level up.
   - **`inventory:getItems(filters?)`** → `Item[]` with optional dynamic filtering:
     - `categoryId` — exact match on `category_id`.
     - `search` — case-insensitive LIKE on `name` or `barcode`.
@@ -321,7 +323,7 @@ The IPC layer is split between main handlers and the renderer-safe preload bridg
 
 - `electron/preload/index.ts`
   - Exposes a secure `window.api` object to the renderer.
-  - Provides `auth.login(password)`, `settings.get`, `settings.set`, `transactions.record`, `transactions.getByDateRange`, the full `inventory.*` API, the full `sales.*` API, the full `maintenance.*` API, the full `reports.*` API (`getInventoryStatus`, `exportPdf`, `exportExcel` — see below), the full `dailyCash.*` API, and `backup.runNow` / `backup.getHistory`.
+  - Provides `auth.login(password)`, `settings.get`, `settings.set`, `transactions.record`, `transactions.getByDateRange`, the full `inventory.*` API (including `updateCategory`/`deleteCategory`), the full `sales.*` API, the full `maintenance.*` API, the full `reports.*` API (`getInventoryStatus`, `exportPdf`, `exportExcel` — see below), the full `dailyCash.*` API, and `backup.runNow` / `backup.getHistory`.
   - Uses `contextBridge` and `ipcRenderer.invoke`.
   - Every method is typed to resolve `Promise<IpcResult<T>>`.
   - Re-exports the sales and maintenance types (`export type { Invoice, ..., MaintenanceRequest, ... }`) alongside `Api`.
@@ -362,7 +364,7 @@ Renderer source is under `src`.
 - `src/App.tsx`
   - Sets up React Router with hash routing.
   - Wraps the whole app in `ToastProvider` (outermost) and `AuthProvider`.
-  - Defines routes for `/login`, `/dashboard`, `/inventory`, `/sales`, `/maintenance`, `/reports`, and `/daily-cash`.
+  - Defines routes for `/login`, `/dashboard`, `/inventory`, `/sales`, `/maintenance`, `/invoices`, `/reports`, and `/daily-cash`.
   - Wraps private routes with `ProtectedRoute` and `MainLayout`.
 
 ### Authentication and Context
@@ -379,7 +381,8 @@ Renderer source is under `src`.
 ### Layout and Navigation
 - `src/layouts/MainLayout.tsx`
   - Main app layout wrapper with sidebar navigation and header.
-  - Loads shop name from settings via `window.api.settings.get('shop_name')`.
+  - Loads shop name from settings via `window.api.settings.get('shop_name')`, shown in the sidebar title (`.sidebar__title`). **The duplicate shop-name span in the header itself (`.header__shop-name`) was removed** — the name only needs to appear once, and the sidebar already shows it on every screen.
+  - Nav items: المخزون، المبيعات، الصيانة، **الفواتير** (new — links to `/invoices`, see "Invoices Module"), التقارير، الجرد اليومي.
   - Displays user full name and local date/time.
   - Includes a logout button.
 
@@ -404,38 +407,51 @@ Renderer source is under `src`.
 
 - `src/pages/Inventory/Inventory.tsx`
   - The real inventory list screen, wired to `window.api.inventory.getCategories` and `window.api.inventory.getItems` (no more mock data).
-  - Toolbar: `SearchInput` (debounced name/barcode search) + a category `<select>` populated from `getCategories` + `StatusFilterSelect` (available/low/out) + an "إضافة صنف جديد" button. Any filter change re-triggers `getItems({ search, categoryId, status })` — filtering by category/status/search all happen server-side in the IPC handler, not client-side.
-  - Table columns: barcode, name, category name (looked up from `getCategories` by `category_id`), purchase/wholesale/retail price (each rendered via the `PriceCell` helper — see `useHoldToReveal` under Hooks), quantity (`formatQuantity`), status badge (`getItemStatus` + local `STATUS_LABEL`/`STATUS_VARIANT` maps, using the `available | low | out` union from `src/types/inventory.ts`), last-received date (`formatDate`), and an edit button.
-  - The "إضافة صنف جديد" button and each row's edit button both open `ItemFormModal` (`mode: 'create'` / `mode: 'edit'` respectively — see `components/ItemFormModal.tsx` below).
-  - A `reloadToken` counter (bumped in the `onSaved` callback passed to `ItemFormModal`) sits in the items-fetch effect's dependency array purely to force a re-fetch after a successful create/edit, without otherwise touching the current search/category/status filters.
+  - Toolbar: `SearchInput` (debounced name/barcode search, placeholder now "بحث بالاسم أو الباركود...") + a category `<select>` populated from `getCategories` + `StatusFilterSelect` (available/low/out) + **"الفئات"** button (opens `CategoriesModal`, see below — this replaced the old "استلام بضاعة" toolbar button, since receiving stock is now a per-row action) + an "إضافة صنف جديد" button. Any filter change re-triggers `getItems({ search, categoryId, status })` — filtering by category/status/search all happen server-side in the IPC handler, not client-side.
+  - **مسح باركود بخانة البحث**: `useBarcodeAutoScan(search, ...)` (see Hooks below) watches the search field; once its value settles it calls `inventory:getItemByBarcode`, and on a match opens `ItemFormModal` in edit mode directly for that item instead of relying on the user to find it in the filtered table. A miss is silently ignored — the normal text search over the table is still there as the fallback.
+  - Table columns: barcode, name, category name (looked up from `getCategories` by `category_id`), purchase/wholesale/retail price (each rendered via the `PriceCell` helper — see `useHoldToReveal` under Hooks), quantity (`formatQuantity`), status badge (`getItemStatus` + local `STATUS_LABEL`/`STATUS_VARIANT` maps, using the `available | low | out` union from `src/types/inventory.ts`), last-received date (`formatDate`), and a row-actions cell.
+  - **Row actions — three buttons per row**: "تعديل" opens `ItemFormModal` in edit mode (unchanged); "استلام" opens `ReceiveStockModal` **for that specific item** (the modal no longer has its own item picker — see below); "حذف" opens the shared `ConfirmDialog` and, on confirm, calls `window.api.inventory.deleteItem(id)` (already existed as an IPC channel, but this is its first UI entry point) — the confirm message explicitly reminds the user the delete is refused if the item still has linked invoices or maintenance operations.
+  - The "إضافة صنف جديد" button and each row's "تعديل" button both open `ItemFormModal` (`mode: 'create'` / `mode: 'edit'` respectively — see `components/ItemFormModal.tsx` below).
+  - A `reloadToken` counter (bumped after a successful create/edit, receive, or delete) sits in the items-fetch effect's dependency array purely to force a re-fetch, without otherwise touching the current search/category/status filters.
   - Shows a loading state while a fetch is in flight and a "لا يوجد نتائج" state when the filtered result is empty; fetch failures surface through `useToast().showError`.
 
 - `src/pages/Inventory/components/ItemFormModal.tsx`
-  - The single modal used for **both** adding and editing an item — driven by a `mode: 'create' | 'edit'` prop plus an optional `item` (required in practice whenever `mode === 'edit'`). Not a separate page/route, just a modal `Inventory.tsx` opens.
+  - The single modal used for **both** adding and editing an item — driven by a `mode: 'create' | 'edit'` prop plus an optional `item` (required in practice whenever `mode === 'edit'`). Not a separate page/route, just a modal `Inventory.tsx` opens. Rendered with `<Modal size="lg">` (see the shared `Modal` below) since this form has more fields than the default `md` width comfortably fits.
   - Fields, in the same order as the `items` table in this doc: باركود، اسم الصنف، الفئة (`<select>` from the `categories` prop), سعر الشراء/الجملة/المفرد، الكمية المتوفرة، الحد الأدنى للكمية، ملاحظات، then a read-only "تاريخ آخر استلام" line (never an editable input here).
   - **Barcode / "المسح المباشر"**: the barcode input auto-focuses on open only in `create` mode (so a USB HID barcode scanner, which types the digits then sends Enter, lands straight in it). Its `onKeyDown` intercepts `Enter`, calls `getItemByBarcode`, and either shows an inline warning (`"هذا الباركود مستخدم مسبقًا للصنف ..."`) if another item already owns that code, or moves focus to the name field. This is a proactive UX check only — it does not block Save by itself; the authoritative guard is still the `items.barcode` UNIQUE constraint (already mapped to a friendly message by `helpers.ts`), caught in the submit handler.
   - **Validation** (client-side, before any IPC call): name and category are required; purchase/wholesale/retail price are required and must be `>= 0`; min-quantity must be a non-negative integer; quantity must be a non-negative integer **in `create` mode only**. Each error renders inline under its field in Arabic (the form uses `noValidate` so the browser's native English validation bubbles never show).
   - **Non-blocking price warning**: if سعر المفرد `<=` سعر الشراء, an inline warning shows under the retail-price field — informational only, does not prevent saving.
   - **Quantity in edit mode is a disabled/read-only input**, matching `inventory.ipc.ts`'s `updateItem` (which intentionally never accepts `quantity`) — a hint explains it's only changed through "استلام بضاعة" (`inventory:receiveStock`, wired to `ReceiveStockModal` — see below). Same read-only treatment for the "تاريخ آخر استلام" line: in `create` mode it just says the date will be set automatically on save; in `edit` mode it shows the item's current `last_received_at` (or "ما في استلام مسجّل بعد") with the same "only via استلام بضاعة" note.
   - **Save**: `create` calls `window.api.inventory.createItem`, `edit` calls `window.api.inventory.updateItem(item.id, data)`. On success, calls the parent's `onSaved()` then `onClose()`. On failure (e.g. a duplicate barcode slipping past the pre-check), shows the backend's Arabic error message inside the modal via a `submitError` banner and leaves the modal open — it does **not** close or call `onSaved`.
-  - **Adding a category inline (no separate category-management screen exists anywhere in the app)**: the الفئة `<select>` has a fixed trailing `"+ إضافة تصنيف جديد"` option (`NEW_CATEGORY_OPTION` sentinel value). Picking it does **not** set `categoryId` — it only flips `addingCategory` to `true`, so the `<select>` (still controlled by the unchanged `categoryId`) visually snaps back to whatever was previously selected while a small inline box (text input + إلغاء/تأكيد buttons, `Enter` also confirms like the barcode field) appears right under the dropdown.
-    - Confirming calls `window.api.inventory.createCategory(name)`. On success: the new category is merged into the modal's own `categoryOptions` state (seeded from the `categories` prop each time the modal opens, independent of prop updates while it stays open, so an in-progress edit is never reset from under the user), the new category is auto-selected as the current item's `categoryId`, a success toast fires via `useToast`, and the parent is notified through the required `onCategoryCreated(category)` prop — `Inventory.tsx` uses it to merge the category into its own `categories` state immediately, so the toolbar's category filter reflects it right away without waiting for a reload.
+  - **Adding a category inline**: the الفئة `<select>` has a fixed trailing `"+ إضافة تصنيف جديد"` option (`NEW_CATEGORY_OPTION` sentinel value). Picking it does **not** set `categoryId` — it only flips `addingCategory` to `true`, so the `<select>` (still controlled by the unchanged `categoryId`) visually snaps back to whatever was previously selected while a small inline box (text input + إلغاء/تأكيد buttons, `Enter` also confirms like the barcode field) appears right under the dropdown. This inline flow still exists **alongside** the standalone `CategoriesModal` (see below) — it's the fast path for "I'm adding an item and the category doesn't exist yet", `CategoriesModal` is the full management screen (rename/delete included).
+    - Confirming calls `window.api.inventory.createCategory(name)`. On success: the new category is merged into the modal's own `categoryOptions` state (seeded from the `categories` prop each time the modal opens, independent of prop updates while it stays open, so an in-progress edit is never reset from under the user), the new category is auto-selected as the current item's `categoryId`, a success toast fires via `useToast`, and the parent is notified through the required `onCategoryCreated(category)` prop — `Inventory.tsx` uses it to merge the category into its own `categories` state immediately (via the shared `sortCategories` helper, now in `src/utils/inventory.ts` rather than defined locally here), so the toolbar's category filter reflects it right away without waiting for a reload.
     - On failure (e.g. duplicate name), the error shows inline right under the inline box (not the modal-wide `submitError` banner), and the box stays open with the typed name intact.
 
 - `src/pages/Inventory/components/ReceiveStockModal.tsx` / `.css`
-  - The "استلام بضاعة" flow: a modal opened from a dedicated button in `Inventory.tsx`'s toolbar (next to "إضافة صنف جديد"), built on the shared `Modal`.
-  - Fields: an `ItemPicker` (see `Shared Components` below) to find and select an existing item, plus "الكمية المضافة" (a plain positive-integer input). No source field at all — receiving stock from a supplier vs. an individual is handled identically, there is nothing in the form or the IPC call that distinguishes them.
-  - Once an item is selected, shows a read-only "الكمية الحالية" hint (the selected item's current `quantity`) so the user can sanity-check before adding more.
-  - **Validation** (client-side): an item must be selected, and the added quantity must be a positive integer (`> 0`) — mirrors the same rule `inventory:receiveStock` enforces server-side via `BusinessError`.
+  - The "استلام بضاعة" flow: a modal opened from each table row's "استلام" button in `Inventory.tsx` (not a toolbar button anymore), built on the shared `Modal`. Takes the target `item: Item | null` as a prop instead of picking one itself — **the `ItemPicker` field it used to embed was removed**, since the item is already known from the row the user clicked. `ItemPicker` remains a shared component used elsewhere (`NewSale`, `AddOperationModal`).
+  - Title includes the item's name (`استلام بضاعة: <name>`) so it's unambiguous which item is being received. Fields: just "الكمية المضافة" (a plain positive-integer input, auto-focused on open). No source field at all — receiving stock from a supplier vs. an individual is handled identically, there is nothing in the form or the IPC call that distinguishes them.
+  - Shows a read-only "الكمية الحالية" hint (the item's current `quantity`) so the user can sanity-check before adding more.
+  - **Validation** (client-side): the added quantity must be a positive integer (`> 0`) — mirrors the same rule `inventory:receiveStock` enforces server-side via `BusinessError`.
   - **Save**: calls `window.api.inventory.receiveStock(item.id, addedQuantity)`. On success, calls the parent's `onReceived()` (which bumps `Inventory.tsx`'s `reloadToken` and shows a success toast, the same pattern `ItemFormModal`'s `onSaved` uses) then `onClose()`. On failure, shows the backend's Arabic error message inline via a `submitError` banner and leaves the modal open.
 
+- `src/pages/Inventory/components/CategoriesModal.tsx` / `.css`
+  - The full category-management screen: a modal opened by the toolbar's "الفئات" button in `Inventory.tsx`, built on the shared `Modal` (default `md` size). Add, rename, and delete — all three from one place, instead of only the add-only inline flow inside `ItemFormModal`.
+  - **Add**: a small form at the top (text input + "+ إضافة" button). Calls `inventory:createCategory`, then reports the new, sorted category list back to the parent via the required `onCategoriesChange(categories)` prop (same `sortCategories` helper from `src/utils/inventory.ts` `ItemFormModal` now also uses).
+  - **List**: every category as a row with "تعديل"/"حذف" buttons. "تعديل" swaps the row into an inline edit state (text input + إلغاء/حفظ) — calls `inventory:updateCategory(id, name)` on save.
+  - **Delete**: "حذف" opens the shared `ConfirmDialog`, whose message explicitly warns the delete only succeeds if no items reference the category — matches the `BusinessError` `inventory:deleteCategory` throws when it does.
+  - Every add/rename/delete success shows a toast via `useToast` and immediately reports the updated category array to the parent (`Inventory.tsx`'s `handleCategoriesChange` — see above — also resets the toolbar's category filter back to "all" if the currently-selected category was the one just deleted).
+
 - `src/pages/Sales/Sales.tsx` + `src/pages/Sales/components/`
-  - The real sales screens: a two-tab shell (`بيع جديد` / `الفواتير`) over `NewSale.tsx`, `InvoicesList.tsx` and `InvoiceDetailsModal.tsx`.
-  - **Fully documented in the "Sales Module" section above** — that section is the reference for both these pages and their IPC layer.
+  - The sale-creation screen — just `NewSale.tsx` now, no tabs. **Browsing past invoices moved out of this page entirely**, into the new unified `/invoices` route (see "Invoices Module" below); the old `بيع جديد` / `الفواتير` tab shell and `InvoicesList.tsx` are gone.
+  - **Fully documented in the "Sales Module" section above** — that section is the reference for this page and its IPC layer.
 
 - `src/pages/Maintenance/Maintenance.tsx` + `src/pages/Maintenance/components/`
   - The real maintenance screens: a two-tab shell (`استلام جهاز` / `طلبات الصيانة`) over `NewMaintenanceRequest.tsx`, `MaintenanceRequests.tsx`, `MaintenanceRequestDetailsModal.tsx`, `AddOperationModal.tsx` and `DeliverRequestModal.tsx`, plus a shared `status.ts` label/variant map.
   - **Fully documented in the "Maintenance Module" section above** — that section is the reference for both these pages and their IPC layer.
+
+- `src/pages/Invoices/Invoices.tsx` + `src/pages/Invoices/components/`
+  - The unified invoices screen at `/invoices`: every sale invoice plus every **delivered** maintenance request, in one table (`InvoicesTable.tsx`).
+  - **Fully documented in the dedicated "Invoices Module" section below** — that section is the reference for this page.
 
 - `src/pages/Reports/Reports.tsx` + `src/pages/Reports/components/`
   - The reports screen shell: five tabs (المبيعات، الأرباح، أفضل/أسوأ المنتجات، حالة المخزون، الصيانة) over `SalesReport.tsx`, `ProfitReport.tsx`, `TopProductsReport.tsx`, `InventoryStatusReport.tsx` and `MaintenanceReport.tsx` — same shell pattern as `Sales.tsx`/`Maintenance.tsx` since the router defines a single `/reports` path. All five tab components are now fully implemented, each holding its own `DateRangeFilter` (no cross-tab shared filter state — see design decision below).
@@ -453,7 +469,7 @@ Renderer source is under `src`.
 
 - `src/components/shared/Modal.tsx` / `Modal.css`
   - Generic overlay + content modal, rendered via a `react-dom` portal to `document.body`.
-  - Props: `isOpen`, `onClose`, `title`, `children`.
+  - Props: `isOpen`, `onClose`, `title`, `children`, `size?: 'md' | 'lg'` (defaults to `'md'`, `min(480px, 90vw)`; `'lg'` is `min(760px, 96vw)`, first used by `ItemFormModal` for its wider form).
   - Closes on Escape and on a click outside the content area.
   - Every modal in the app (including `ConfirmDialog`) must be built on top of this component.
 
@@ -467,6 +483,7 @@ Renderer source is under `src`.
 
 - `src/components/shared/SearchInput.tsx` / `SearchInput.css`
   - Search field with a built-in debounce (default 300ms, overridable via `debounceMs`). Props: `value`, `onChange`, `placeholder?`, `debounceMs?`.
+  - Pressing `Enter` flushes the current value to `onChange` immediately, bypassing the debounce timer — for a barcode scanner or an impatient user who doesn't want to wait out the debounce window.
 
 - `src/components/shared/Toast.tsx` / `Toast.css` + `src/context/ToastContext.tsx`
   - Success/error notification system. `useToast()` returns `{ showSuccess(msg), showError(msg) }`.
@@ -479,10 +496,10 @@ Renderer source is under `src`.
   - Used by the inventory status filter and the maintenance request status filter (which passes `allLabel="كل الحالات"` and its own `STATUS_OPTIONS` from `src/pages/Maintenance/status.ts`); still reusable for a warranty status filter later.
 
 - `src/components/shared/ItemPicker.tsx` / `ItemPicker.css`
-  - A generic manual item search/select field — **not** inventory-specific logic, meant to be reused anywhere an item from the shared `items` table needs to be picked. Three consumers today: receiving stock (`ReceiveStockModal`), adding a cart line without a barcode (`NewSale`), and linking a spare part to a maintenance operation (`AddOperationModal`).
+  - A generic manual item search/select field — **not** inventory-specific logic, meant to be reused anywhere an item from the shared `items` table needs to be picked. Two consumers today: adding a cart line without a barcode (`NewSale`), and linking a spare part to a maintenance operation (`AddOperationModal`). **`ReceiveStockModal` no longer uses it** — receiving stock moved to a per-row action in `Inventory.tsx` where the item is already known, so its embedded `ItemPicker` was removed (see `ReceiveStockModal` above).
   - Free-text input, debounced (~300ms, overridable via `debounceMs` like `SearchInput`) against `window.api.inventory.getItems({ search })`, showing a dropdown of matches (name + barcode/quantity) while typing. Closes on selection, on Escape, or on an outside click.
-  - Props: `onSelect(item: Item)` (called on pick), optional `placeholder`, optional `debounceMs`. After a pick, the input keeps showing the selected item's name; the caller renders any further selected-item detail itself (see `ReceiveStockModal` above for the pattern).
-  - First consumer is `ReceiveStockModal`; any future module wiring an action to an inventory item should reuse this instead of hand-rolling its own search+dropdown.
+  - Props: `onSelect(item: Item)` (called on pick), optional `placeholder`, optional `debounceMs`. After a pick, the input keeps showing the selected item's name; the caller renders any further selected-item detail itself (see `NewSale` for the pattern).
+  - Any future module wiring an action to an inventory item should reuse this instead of hand-rolling its own search+dropdown.
 
 - `src/components/shared/DateRangeFilter.tsx` / `.css`
   - The unified period filter for all five report screens. Four selectable modes (day/month/year/custom range), always normalizing to the same `{ from: string; to: string }` (`YYYY-MM-DD`) output regardless of mode. **Fully documented in the "Reports Module — Shared Foundation" section below.**
@@ -495,6 +512,11 @@ Renderer source is under `src`.
   - `onMouseDown` starts a `setTimeout(delayMs)`; `isRevealed` only flips to `true` once that timer actually fires. `onMouseUp`/`onMouseLeave` clear the pending timeout and immediately set `isRevealed` back to `false`, so releasing or dragging off before the delay elapses never reveals the value.
   - First consumer is `PriceCell` in `src/pages/Inventory/Inventory.tsx` (hides `purchase_price`/`wholesale_price`/`retail_price`); written generic so any future screen hiding a price or other sensitive figure can reuse it instead of re-implementing the same timer logic.
 
+- `src/hooks/useBarcodeAutoScan.ts`
+  - `useBarcodeAutoScan(value: string, onScan: (value: string) => void, delayMs = 200)` — a generic "settle and fire" hook for any barcode-shaped input: watches `value`, and once it stops changing for `delayMs` it calls `onScan(value.trim())`. Built around the assumption that a USB-HID barcode scanner types the whole code within a few dozen milliseconds — far faster than any human typing — so a short settle delay reliably tells a scan apart from manual typing without depending on the scanner sending `Enter` afterward (not every scanner is configured to).
+  - `onScan` is kept in a `ref` (not a `useEffect` dependency) so callers can pass an inline closure without re-arming the timer on every render; an empty/whitespace-only `value` never fires.
+  - Two consumers today: `Inventory.tsx`'s search field (a settled value that matches a barcode opens that item for edit) and `NewSale.tsx`'s barcode field (a settled match is added to the cart automatically, with `Enter` still available as an explicit "I'm done typing" fallback that also surfaces a "no such barcode" error — the auto-scan path stays silent on a miss so it doesn't interrupt manual typing).
+
 ### Styles
 - `src/styles/theme.css`
   - The single, unified source of the app's design system — every page and shared component reads its colors, radius, shadows, and transitions from these CSS variables instead of hardcoding values.
@@ -504,7 +526,7 @@ Renderer source is under `src`.
   - **درجات شفافة من لون موجود لا تُضاف كمتغيّر جديد**: استخدم `color-mix(in srgb, var(--color-X) N%, transparent)` بدل كتابة `rgba(...)` بالقيم الخام. هذا هو النمط المعتمد بكل الملفات بعد مراجعة يوم 6 (خلفيات أشرطة الخطأ، تدرّجات الأبيض بالشريط الجانبي، طبقة تعتيم المودال).
   - **النص فوق أي خلفية لونية معبّأة (accent/danger/success/primary) هو `var(--color-surface)`** لا `#fff` — نفس القيمة، ومتغيّر موجود أصلاً، فلا داعي لمتغيّر `on-accent` منفصل.
   - Also defines a two-step radius scale (`--radius`, `--radius-sm`), a shadow scale (`--shadow-sm/md/lg`), and a shared `--transition` timing used for hover/focus states app-wide.
-  - Sets base styling for `html`, `body`, and form elements, including a consistent `:focus-visible` ring using the accent color.
+  - Sets base styling for `html`, `body`, and form elements, including a consistent `:focus-visible` ring using the accent color, and a shared `line-height: 1.2` on `button`/`input`/`select` (without it a `button` renders visibly taller than an `input`/`select` of the same `font-size`/`padding` next to it in the same row — first noticed in the reports filter bars).
   - Configures RTL direction and font settings.
   - **Any new page or component must consume these variables rather than introducing its own colors** — this is what keeps the UI visually unified.
 
@@ -572,6 +594,7 @@ Renderer source is under `src`.
 
 - `src/utils/inventory.ts`
   - `getItemStatus(item: Item): ItemStatus` — the **mandatory, unified** function for computing item availability. Rule: `quantity === 0` → `'out'`; `quantity <= min_quantity` → `'low'`; otherwise `'available'`. Every screen that shows item status (inventory table, search results, sales item picker, low-stock alerts) must call this instead of hand-rolling the same condition.
+  - `sortCategories(categories: Category[]): Category[]` — alphabetical sort by `name` (`localeCompare`), moved here from a private helper inside `ItemFormModal.tsx` so both `ItemFormModal` and the new `CategoriesModal` (see Inventory pages above) share one definition instead of two copies.
 
 - `src/utils/warranty.ts`
   - **The mandatory, unified reference for any screen that displays a warranty counter** — no module should hand-roll its own end-date math or remaining-time text. Consumed by both `MaintenanceRequestDetailsModal` and `InvoiceDetailsModal` (the sales side, since 2026-07-28).
@@ -648,28 +671,24 @@ Returns the refreshed `InvoiceDetails` so the modal can re-render updated `retur
 - **No cash math anywhere in this module.** Totals shown on screen are per-invoice only; anything resembling a daily/period cash figure is the daily cash module's job, computed from `transactions`.
 
 ### `src/pages/Sales/`
-`Sales.tsx` is the route component for `/sales`. It renders a two-tab shell (`بيع جديد` / `الفواتير`) instead of a second route, because the router exposes a single `/sales` path. It also holds an `invoicesReloadToken` counter that `NewSale` bumps after every successful sale, so the invoices tab is up to date when the user switches to it — the same `reloadToken` pattern `Inventory.tsx` uses.
+`Sales.tsx` is the route component for `/sales`. **Simplified — no tabs anymore**: it just renders `NewSale` (the create-invoice form) directly. Browsing invoices used to be a second tab here (`InvoicesList.tsx`); that whole flow was pulled out into the unified `/invoices` route (see "Invoices Module" below), so `Sales.tsx` no longer needs `useState` for a tab or a reload-token to keep an invoices list in sync.
 
 - `src/pages/Sales/components/NewSale.tsx` / `.css`
-  - The create-an-invoice screen (the "cart").
-  - **Adding items, two ways**: a shared `ItemPicker` (name search) and a barcode field whose `onKeyDown` intercepts `Enter`, calls `inventory:getItemByBarcode`, and adds the match — same USB-HID-scanner assumption as `ItemFormModal`. Adding an item that's already in the cart increments its quantity instead of opening a second line (mirrors the backend's no-duplicates rule). Adding an item with `quantity === 0`, or incrementing past the available stock, is refused with an error toast.
+  - The create-an-invoice screen (the "cart"). **`onInvoiceCreated` is now an optional prop** (`NewSaleProps = {}` default) — `Sales.tsx` renders it with no callback at all, while the new "فاتورة بيع جديدة" flow inside `Invoices.tsx` passes one to return to the invoices list after a sale. Same component, two call sites.
+  - **Adding items, two ways**: a shared `ItemPicker` (name search) and a barcode field. Barcode lookup now runs through the shared `useBarcodeAutoScan` hook (see Hooks above) via `lookupAndAddByBarcode` — a settled value adds the match to the cart automatically and stays silent on a miss (so it doesn't error while the user is still mid-scan/mid-typing); pressing `Enter` still works too and, unlike the auto-scan path, shows an error toast on a miss (`notifyIfMissing`) since it's an explicit "I'm done" signal. Adding an item that's already in the cart increments its quantity instead of opening a second line (mirrors the backend's no-duplicates rule). Adding an item with `quantity === 0`, or incrementing past the available stock, is refused with an error toast.
   - **`PriceType`**: one invoice-level toggle (نوع الزبون: جملة/مفرد) that also rewrites every existing line, plus a per-line toggle that acts as a manual exception afterwards — matching `invoices.default_price_type` vs `invoice_items.price_type` in the schema.
   - Each line shows the item's status badge (`getItemStatus` + local `STATUS_LABEL`/`STATUS_VARIANT` maps, exactly like `Inventory.tsx`), available quantity, unit price, an editable quantity input capped at stock, and the line total.
   - Footer: `PaymentMethod` toggle (كاش/فيزا), subtotal, discount input, and the final total — all money through `formatCurrency`.
   - **Validation before the IPC call** (same rules the backend enforces, so the user gets them without a round trip): at least one line; every quantity a positive integer within stock; discount `>= 0` and `<= subtotal`. Errors render in an inline banner above the actions.
-  - On success: a toast with the new `invoice_number`, the cart resets, and the parent's `onInvoiceCreated()` fires. On failure the backend's Arabic message shows in the same inline banner and the cart is left untouched.
-
-- `src/pages/Sales/components/InvoicesList.tsx` / `.css`
-  - The invoices tab: a shared `SearchInput` (debounced, by invoice number) + `from`/`to` date inputs + a "مسح التاريخ" reset button. Every filter change re-triggers `sales:getInvoices` — filtering is server-side, nothing is filtered in the component.
-  - Table columns: invoice number, `formatDateTime(created_at)`, price type, payment method (as a `Badge`), discount, total, and a "تفاصيل" button that opens `InvoiceDetailsModal`.
-  - Shows "جارٍ التحميل..." / "لا يوجد نتائج" states like the inventory table; fetch failures go through `useToast().showError`.
-  - Keeps its own `localReloadToken` (bumped after a successful return) in addition to the `reloadToken` prop from `Sales.tsx` (bumped after a sale), so both events refresh the list.
+  - On success: a toast with the new `invoice_number`, the cart resets, and the parent's `onInvoiceCreated?.()` fires if one was passed. On failure the backend's Arabic message shows in the same inline banner and the cart is left untouched.
 
 - `src/pages/Sales/components/InvoiceDetailsModal.tsx` / `.css`
-  - Built on the shared `Modal`. Driven by an `invoiceId: number | null` prop (`null` = closed); it fetches `sales:getInvoiceById` whenever that id changes.
+  - Built on the shared `Modal`. Driven by an `invoiceId: number | null` prop (`null` = closed); it fetches `sales:getInvoiceById` whenever that id changes. **Now consumed from two places**: nothing inside `Sales.tsx` anymore (that page has no invoice list), and `InvoicesTable.tsx` under the new `/invoices` route (see "Invoices Module" below).
   - Header block: date, price type, payment method badge, discount, total. Then each line as a compact card (name, line total, `quantity × unit_price · نوع السعر`, and `مرتجع: N` when some of it was already returned) — a card list rather than a table because the shared `Modal` is `min(480px, 90vw)` wide.
-  - **Return flow**: every line has a "كمية الإرجاع" input capped at its remaining quantity (disabled once fully returned). "إرجاع" validates locally, then opens the shared `ConfirmDialog`; only on confirm does it call `sales:createReturn`. The response replaces the modal's state in place, so the updated `returned_quantity` and the new مرتجعات rows appear immediately, and `onReturned()` tells the list to reload and shows the success toast.
+  - **Return flow**: every line has a "كمية الإرجاع" input capped at its remaining quantity (disabled once fully returned). "إرجاع" validates locally, then opens the shared `ConfirmDialog`; only on confirm does it call `sales:createReturn`. The response replaces the modal's state in place, so the updated `returned_quantity` and the new مرتجعات rows appear immediately, and `onReturned()` tells the caller to reload and shows the success toast.
   - A previous returns log renders under the lines when `details.returns` is non-empty.
+
+**`src/pages/Sales/components/InvoicesList.tsx` / `.css` no longer exist** — both files were deleted; their functionality (search/date-filtered invoice browsing) now lives in `InvoicesTable.tsx` under `src/pages/Invoices/components/` (see "Invoices Module" below), merged together with delivered maintenance requests.
 
 ### Warranty — منجَز على مستوى بند الفاتورة (invoice_item_id، 2026-07-28)
 مسار ضمان المبيعات صار مكتملاً ومستقلاً تماماً عن مسار الصيانة (`maintenance_request_id`)، رغم مشاركة نفس جدول `warranties` عبر `source_type`.
@@ -714,6 +733,7 @@ Input:
 Dynamic filtering built the same way as `inventory:getItems` — all of it in SQL, never client-side:
 - `status` — exact match on `status`.
 - `search` — `LIKE` on `customer_name` **أو** `customer_phone` **أو** `device_name` (البحث الواحد يغطي الثلاثة).
+- `from` / `to` — **`date(delivered_at) >= ?` / `<= ?`** (`YYYY-MM-DD`, both inclusive). **قصداً على `delivered_at` لا `received_at`** — أُضيف هذان الحقلان لأجل شاشة "الفواتير" الموحّدة (انظر "Invoices Module" أدناه)، اللي بتفلتر طلبات الصيانة المُسلَّمة بنفس منطق تاريخ الفاتورة الفعلي (لحظة التسليم/الدفع)، لا لحظة استلام الجهاز.
 
 Sorted `received_at DESC, id DESC` (newest first).
 
@@ -816,7 +836,7 @@ Sorted `received_at DESC, id DESC` (newest first).
   - تبويب الطلبات: `SearchInput` (مؤجَّل، يبحث في اسم الزبون أو رقمه أو الجهاز) + `StatusFilterSelect` (بـ `allLabel="كل الحالات"`). كل تغيير فلتر يعيد استدعاء `maintenance:getRequests` — **الفلترة كلها في السيرفر**، لا شيء يُفلتر في المكوّن.
   - أعمدة الجدول: الجهاز، الزبون (`'غير معروف'` عند الفراغ)، الهاتف، تاريخ الاستلام (`formatDateTime`)، الحالة كـ `Badge`، المبلغ، طريقة الدفع، وزر "تفاصيل".
   - المبلغ وطريقة الدفع يظهران `—` قبل التسليم — لأنهما فعلاً غير موجودين في قاعدة البيانات قبلها، لا لأنهما مخفيان.
-  - يحتفظ بـ `localReloadToken` (يزيد بعد أي تعديل من مودال التفاصيل) إضافة إلى `reloadToken` القادم من `Maintenance.tsx` (بعد الاستلام)، فالحدثان يحدّثان القائمة — نفس نمط `InvoicesList`.
+  - يحتفظ بـ `localReloadToken` (يزيد بعد أي تعديل من مودال التفاصيل) إضافة إلى `reloadToken` القادم من `Maintenance.tsx` (بعد الاستلام)، فالحدثان يحدّثان القائمة — نفس نمط `InvoicesTable` (سابقاً `InvoicesList` قبل نقلها لشاشة الفواتير الموحّدة).
 
 - `src/pages/Maintenance/components/MaintenanceRequestDetailsModal.tsx` / `.css`
   - مبني على `Modal` المشترك، مقاد بـ `requestId: number | null` (`null` = مغلق) ويجلب `maintenance:getRequestById` عند تغيّره.
@@ -864,13 +884,33 @@ Sorted `received_at DESC, id DESC` (newest first).
 
 **اختبارات إضافية على مستوى الوحدة** (بتشغيل الـ handlers الفعلية مُجمَّعة مع `ipcMain` وهمي، لا بإعادة كتابة منطقها) غطّت ما يصعب الوصول إليه من الواجهة: تراجع كامل (rollback) عند فشل خصم قطعة غير متوفرة — لا صف عملية ولا حركة مخزون؛ رفض التسليم مرتين؛ رفض إضافة عملية بعد التسليم؛ رفض `updateStatus` لقيمة `delivered`؛ إعفاء الطلب `failed` من الحد الأدنى؛ وصحة حساب تاريخ انتهاء الضمان. كما جرى التحقق من أن مايغريشن الأعمدة يعمل على قاعدة بيانات قديمة، وأنه قابل لإعادة التشغيل بأمان، وأن الصفوف الموجودة تنجو بقيم `DEFAULT`.
 
+## Invoices Module
+A renderer-only screen — **there is no `invoices.ipc.ts`**, it composes the existing `sales:*` and `maintenance:*` channels instead of adding a new IPC module. Route `/invoices`, nav item "الفواتير" added to `MainLayout`'s `NAV_ITEMS` right after "الصيانة".
+
+الدافع: قبل هيك كان تصفّح فواتير البيع تبويباً داخل `Sales.tsx` ("الفواتير")، وطلبات الصيانة المُسلَّمة ما كان إلها أي عرض موحّد بشكل "فاتورة" مطلقاً (بس تبويب "طلبات الصيانة" العام بكل الحالات). هاي الشاشة توحّد الاثنين: **كل فاتورة بيع + كل طلب صيانة مُسلَّم** بجدول واحد، لأنهما الاثنين الوحيدان اللي عندهما مبلغ نهائي فعلي وطريقة دفع حقيقية.
+
+- `src/pages/Invoices/Invoices.tsx`
+  - Three internal views (`list` / `new-sale` / `new-maintenance`) switched by local state — same one-route-many-views pattern as `Sales.tsx`/`Maintenance.tsx`/`Reports.tsx`, since the router only exposes one `/invoices` path.
+  - **List view**: title + a "+ إضافة فاتورة" button that opens a small dropdown menu (closed by an outside-click listener on a `ref`, same pattern as any dropdown in the app) with two options — "فاتورة بيع" switches to `new-sale` and renders the existing `NewSale` component (with an `onInvoiceCreated` callback, using the prop it just gained — see "Sales Module" above), "فاتورة صيانة" switches to `new-maintenance` and renders the existing `NewMaintenanceRequest` component (with `onRequestCreated`). **No new form was built** — both "create" flows reuse the exact components Sales and Maintenance already have.
+  - Either sub-form succeeding calls `handleCreated`, which bumps a `reloadToken` and switches back to `list` — so the just-created invoice/request appears immediately at the top of the table.
+  - Each "new" view also shows a "← رجوع للفواتير" back button to cancel without creating anything.
+
+- `src/pages/Invoices/components/InvoicesTable.tsx` / `.css`
+  - Fetches `window.api.sales.getInvoices(saleFilters)` and `window.api.maintenance.getRequests({ ...maintenanceFilters, status: 'delivered' })` **in parallel** (`Promise.all`), then merges both arrays into one `InvoiceRow` discriminated union (`{ type: 'sale'; date; data: Invoice } | { type: 'maintenance'; date; data: MaintenanceRequest }`) sorted by date descending — `invoice.created_at` for a sale row, `request.delivered_at ?? request.received_at` for a maintenance row (always defined in practice since the query already filters `status: 'delivered'`).
+  - **Why `status: 'delivered'` only**: a request still `in_progress`/`repaired`/`failed` has no final `total_amount` and no real `payment_method` yet — it isn't an invoice until it's delivered. This is exactly why `maintenance.ipc.ts`'s `MaintenanceFilters` gained `from`/`to` (filtered on `delivered_at`, not `received_at`) — see "Maintenance Module" above — so this table's date filter lines up with the moment the maintenance side actually became a paid invoice.
+  - Toolbar: shared `SearchInput` (one search box, its value is passed to **both** `saleFilters.search` — matched against `invoice_number` — **and** `maintenanceFilters.search` — matched against customer name/phone/device name — simultaneously) + `from`/`to` date inputs + a "مسح التاريخ" reset button, same shape as the old `InvoicesList.tsx` toolbar it replaced.
+  - Table columns: النوع (`Badge`, "بيع" success / "صيانة" warning), المرجع (`invoice_number` for a sale row, `device_name` for a maintenance row), التاريخ (`formatDateTime`), طريقة الدفع (`Badge`, or `—` — never null in practice since a delivered request always has one), الإجمالي (`formatCurrency(total_amount)` — same column name on both `Invoice` and `MaintenanceRequest`), and a "تفاصيل" button.
+  - **"تفاصيل" reuses the existing detail modals rather than building a third one**: a sale row opens `InvoiceDetailsModal` (from `src/pages/Sales/components/`, see "Sales Module" above), a maintenance row opens `MaintenanceRequestDetailsModal` (from `src/pages/Maintenance/components/`, see "Maintenance Module" above) — both driven by a selected id, exactly like their original consumer pages did.
+  - A return on a sale row or any change on a maintenance request (via those same modals) bumps a local `reloadToken` so the table refreshes without a full page reload.
+  - **This does not replace the Maintenance module's own "طلبات الصيانة" tab** — that tab still shows requests in every status for managing the repair workflow; this table only ever shows the delivered subset, framed as invoices.
+
 ## Reports Module — Shared Foundation
 البنية المشتركة لخمس شاشات التقارير (المبيعات، الأرباح، أفضل/أسوأ المنتجات، حالة المخزون، الصيانة)، بُنيت قبل أي منطق تقرير فعلي عمداً حتى تلتزم البرومبتات الخمسة اللاحقة (كل تقرير ببرومبت منفصل) بنفس القواعد بدل ما كل واحد يعيد اختراعها. **التقارير الخمسة كلها مبنية فعليًا الآن: "حالة المخزون"، "الأرباح"، "المبيعات"، "الصيانة"، و"أفضل/أسوأ المنتجات"** (انظر الأقسام الفرعية بالأسفل) — ما ضل ولا placeholder بموديول التقارير. **تقرير الصيانة منفصل تمامًا عن دخل تقرير المبيعات رغم أن الاثنين يكتبان بنفس آلية `transactions`** — لا تُخلط أرقامهما، انظر القسم الفرعي "Maintenance Report".
 
 ### `src/components/shared/DateRangeFilter.tsx` / `.css`
 فلتر الفترة الموحّد الإلزامي لكل شاشات التقارير — **لا يجوز لأي تقرير يبني منطق فترة خاص فيه**.
 
-- أربعة أوضاع قابلة للتبديل عبر أزرار تبويب صغيرة (نفس نمط `.new-sale__toggle` بـ `NewSale.tsx`): يوم محدد (`<input type="date">`)، شهر محدد (`<input type="month">`)، سنة محددة (`<input type="number">`)، فترة مخصصة (حقلي "من تاريخ"/"إلى تاريخ" بنفس نمط `InvoicesList.tsx`).
+- أربعة أوضاع قابلة للتبديل عبر أزرار تبويب صغيرة (نفس نمط `.new-sale__toggle` بـ `NewSale.tsx`)، بتسميات مختصرة **يوم / شهر / سنة / مخصص** (كانت "يوم محدد"/"شهر محدد"/"سنة محددة"/"فترة مخصصة" — قُصِّرت لاحقاً لتوفير المساحة بجانب أزرار التصدير): يوم (`<input type="date">`)، شهر (`<input type="month">`)، سنة (`<select>` من السنة الحالية وعشر سنوات ماضية — **كان `<input type="number">` حراً، صار قائمة اختيار** حتى لا يكتب المستخدم سنة خارج نطاق البيانات الفعلية)، مخصص (حقلي "من تاريخ"/"إلى تاريخ" بنفس نمط `InvoicesTable.tsx` — سابقاً `InvoicesList.tsx`).
 - **الخرج موحّد دائماً بغض النظر عن الوضع**: `{ from: string; to: string }` بصيغة `YYYY-MM-DD` — يوم محدد يعطي `from === to`؛ شهر محدد يحسب أول وآخر يوم بالشهر؛ سنة محددة تعطي `01-01` إلى `12-31`؛ فترة مخصصة تمرر القيمتين كما هما.
 - Props: `value: { from; to } | null` و`onChange(range)`. الوضع المختار وقيم كل بيكر (اليوم/الشهر والسنة/السنة/الفترة المخصصة) حالة داخلية بالمكوّن نفسه — الغرض من `value` هو معرفة إن كان الأب لسا ما استلم قيمة أولى (يساوي `null`)، فبهاد الحالة بس يُنادى `onChange` تلقائياً عند التركيب بحدود الشهر الحالي (الافتراضي المطلوب عند أول ظهور). التبديل بين الأوضاع بعدها بيحتفظ بآخر قيمة اختارها المستخدم بكل وضع.
 - كل تقرير يملك نسخته المستقلة من حالة الفترة (`useState<DateRange | null>(null)` + مكوّن `DateRangeFilter` خاص فيه) — **لا فترة مشتركة بين التبويبات**، حتى يقدر المستخدم يشوف مبيعات هالشهر وأرباح السنة كلها بنفس الجلسة بدون ما يتقاطعوا.
@@ -892,6 +932,8 @@ Sorted `received_at DESC, id DESC` (newest first).
 
 ### `src/pages/Reports/Reports.tsx` والخمس مكوّنات الفرعية
 غلاف خمس تبويبات فوق `src/pages/Reports/components/{SalesReport,ProfitReport,TopProductsReport,InventoryStatusReport,MaintenanceReport}.tsx` — نفس بنية `Sales.tsx`/`Maintenance.tsx` بالضبط (تبويبات بمسار `/reports` واحد، لأن الراوتر ما بيعرّف مسار لكل تقرير). **الخمسة كلها منجَزة الآن** (انظر الأقسام الفرعية بالأسفل): كل واحد فيه فترته الخاصة عبر `DateRangeFilter`، واستعلام IPC خاص فيه، وعرض بيانات، وتصدير Excel/PDF فعلي.
+
+**شريط التبويبات صار يُبنى بـ `Reports.tsx` لكن يُرسَم داخل كل مكوّن تقرير**، لا فوق الخمسة مباشرة: `Reports.tsx` يبني عنصر `tabsBar` (نفس أزرار `role="tablist"` القديمة، بلا تغيير بصري) ويمرّره كـ `tabs: ReactNode` prop لأي مكوّن التقرير الظاهر حالياً. كل مكوّن يقرّر مكان `{tabs}` ضمن ترتيبه الداخلي الخاص — والترتيب المطلوب بكل الخمسة هو: توليبار الفلتر/التصدير الثابت أولاً، ثم `{tabs}`، ثم المحتوى. **السبب**: قبل هذا التغيير كانت التبويبات تُرسَم فوق توليبار كل تقرير دائماً؛ المطلوب صار العكس — عناصر التحكم الخاصة بالتقرير (الفترة، الفئة، التصدير) أول شي تحت العنوان، والتبويبات بعدها. **قاعدة لأي تقرير مستقبلي**: استقبل `tabs: ReactNode` كـ prop وارسمه بعد توليبارك الخاص، لا قبله.
 
 **🔒 قاعدة إلزامية لكل برومبت تقرير لاحق**: أي تقرير من الخمسة (مبيعات/أرباح/أفضل-أسوأ منتجات/حالة مخزون/صيانة) لازم يستخدم `DateRangeFilter` المشترك لفلتر الفترة و`src/utils/export.ts` (`exportToExcel`/`exportToPdf`) للتصدير — **لا تنفيذ محلي مكرَّر لأي من الاثنين بأي تقرير**. نفس القاعدة العامة بالمشروع (`handleIpc`، `Modal`/`Badge`/`SearchInput`/`Toast`، `format.ts`) تنطبق هون بالضبط.
 

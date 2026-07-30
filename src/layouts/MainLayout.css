@@ -116,12 +116,6 @@
   z-index: 1;
 }
 
-.header__shop-name {
-  font-size: 17px;
-  font-weight: 700;
-  color: var(--color-primary);
-}
-
 .header__meta {
   display: flex;
   align-items: center;

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import DateRangeFilter, { type DateRange } from '../../../components/shared/DateRangeFilter'
 import type { ProfitReportResult } from '../../../types/reports'
 import { useToast } from '../../../context/ToastContext'
@@ -26,7 +26,11 @@ function formatPeriod(period: string, granularity: ProfitReportResult['granulari
 // تقرير الأرباح - يحسب الربح من (unit_price − purchase_price الحالي) × الكمية، مطروحًا منه
 // تأثير المرتجعات بنفس الفترة. راجع تنبيه purchase_price الحالي (لا التاريخي) بالتلميح
 // تحت العنوان وبتوثيق computeProfitReport بـ reports.ipc.ts وبقسم "Profit Report" بالسمري.
-export default function ProfitReport(): JSX.Element {
+interface ProfitReportProps {
+  tabs: ReactNode
+}
+
+export default function ProfitReport({ tabs }: ProfitReportProps): JSX.Element {
   const { showError } = useToast()
   const [range, setRange] = useState<DateRange | null>(null)
   const [report, setReport] = useState<ProfitReportResult | null>(null)
@@ -145,11 +149,6 @@ export default function ProfitReport(): JSX.Element {
 
   return (
     <div className="profit-report">
-      <p className="profit-report__disclaimer">
-        الربح هون محسوب على أساس سعر الشراء الحالي للأصناف، مش السعر الفعلي وقت كل عملية بيع
-        تاريخيًا (النظام ما بيحتفظ بتاريخ لسعر الشراء وقت البيع).
-      </p>
-
       <div className="profit-report__toolbar">
         <DateRangeFilter value={range} onChange={setRange} />
 
@@ -162,6 +161,13 @@ export default function ProfitReport(): JSX.Element {
           </button>
         </div>
       </div>
+
+      {tabs}
+
+      <p className="profit-report__disclaimer">
+        الربح هون محسوب على أساس سعر الشراء الحالي للأصناف، مش السعر الفعلي وقت كل عملية بيع
+        تاريخيًا (النظام ما بيحتفظ بتاريخ لسعر الشراء وقت البيع).
+      </p>
 
       {loading ? (
         <div className="profit-report__state">جارٍ التحميل...</div>

@@ -1,27 +1,27 @@
-.invoices-list__toolbar {
+.invoices-table__toolbar {
   display: flex;
   align-items: flex-end;
   gap: 12px;
   margin-bottom: 16px;
 }
 
-.invoices-list__toolbar > :first-child {
+.invoices-table__toolbar > :first-child {
   flex: 1;
 }
 
-.invoices-list__date-field {
+.invoices-table__date-field {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-.invoices-list__date-field label {
+.invoices-table__date-field label {
   font-size: 12px;
   font-weight: 700;
   color: var(--color-text-muted);
 }
 
-.invoices-list__date-field input {
+.invoices-table__date-field input {
   padding: 9px 12px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
@@ -30,7 +30,7 @@
   font-size: 14px;
 }
 
-.invoices-list__clear {
+.invoices-table__clear {
   padding: 10px 18px;
   background-color: transparent;
   color: var(--color-text-muted);
@@ -40,15 +40,15 @@
   white-space: nowrap;
 }
 
-.invoices-list__clear:hover:not(:disabled) {
+.invoices-table__clear:hover:not(:disabled) {
   background-color: var(--color-surface-alt);
 }
 
-.invoices-list__clear:disabled {
+.invoices-table__clear:disabled {
   opacity: 0.6;
 }
 
-.invoices-list__state {
+.invoices-table__state {
   padding: 48px 0;
   text-align: center;
   color: var(--color-text-muted);
@@ -58,7 +58,7 @@
   border-radius: var(--radius);
 }
 
-.invoices-list__table {
+.invoices-table__table {
   width: 100%;
   border-collapse: collapse;
   background-color: var(--color-surface);
@@ -67,8 +67,8 @@
   overflow: hidden;
 }
 
-.invoices-list__table th,
-.invoices-list__table td {
+.invoices-table__table th,
+.invoices-table__table td {
   padding: 12px 16px;
   text-align: right;
   border-bottom: 1px solid var(--color-border);
@@ -76,16 +76,16 @@
   white-space: nowrap;
 }
 
-.invoices-list__table th {
+.invoices-table__table th {
   color: var(--color-text-muted);
   font-weight: 700;
 }
 
-.invoices-list__row:hover {
+.invoices-table__row:hover {
   background-color: var(--color-bg);
 }
 
-.invoices-list__details {
+.invoices-table__details {
   background-color: transparent;
   color: var(--color-accent);
   border: 1px solid var(--color-accent);
@@ -94,7 +94,7 @@
   font-size: 13px;
 }
 
-.invoices-list__details:hover {
+.invoices-table__details:hover {
   background-color: var(--color-accent);
   color: var(--color-surface);
 }

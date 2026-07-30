@@ -9,13 +9,16 @@ export interface DateRange {
 type FilterMode = 'day' | 'month' | 'year' | 'custom'
 
 const MODE_LABEL: Record<FilterMode, string> = {
-  day: 'يوم محدد',
-  month: 'شهر محدد',
-  year: 'سنة محددة',
-  custom: 'فترة مخصصة'
+  day: 'يوم',
+  month: 'شهر',
+  year: 'سنة',
+  custom: 'مخصص'
 }
 
 const MODES = Object.keys(MODE_LABEL) as FilterMode[]
+
+// عدد السنوات الماضية المعروضة بقائمة اختيار السنة، إضافة للسنة الحالية
+const PAST_YEARS_COUNT = 10
 
 function pad(value: number): string {
   return value.toString().padStart(2, '0')
@@ -53,6 +56,13 @@ export default function DateRangeFilter({ value, onChange }: DateRangeFilterProp
   const [year, setYear] = useState(() => today.getFullYear())
   const [customFrom, setCustomFrom] = useState(() => monthBounds(today.getFullYear(), today.getMonth() + 1).from)
   const [customTo, setCustomTo] = useState(() => monthBounds(today.getFullYear(), today.getMonth() + 1).to)
+
+  // من السنة الحالية للخلف - المستخدم يكبس على السنة بدل ما يكتبها. لو "year" الحالية
+  // (مثلاً جاية من اختيار شهر بسنة قديمة) مش ضمن المدى الافتراضي، منضيفها حتى تبقى القائمة
+  // متسقة مع القيمة المختارة فعليًا
+  const yearOptions = Array.from(
+    new Set([year, ...Array.from({ length: PAST_YEARS_COUNT + 1 }, (_, i) => today.getFullYear() - i)])
+  ).sort((a, b) => b - a)
 
   // لو الأب لسا ما عنده قيمة (أول ظهور)، الافتراضي الشهر الحالي - بدل ما كل تقرير
   // يحسب "الشهر الحالي" بنفسه
@@ -142,13 +152,13 @@ export default function DateRangeFilter({ value, onChange }: DateRangeFilterProp
         )}
 
         {mode === 'year' && (
-          <input
-            type="number"
-            step="1"
-            value={year}
-            onChange={(e) => handleYearChange(e.target.value)}
-            aria-label="السنة"
-          />
+          <select value={year} onChange={(e) => handleYearChange(e.target.value)} aria-label="السنة">
+            {yearOptions.map((item) => (
+              <option key={item} value={item}>
+                {item}
+              </option>
+            ))}
+          </select>
         )}
 
         {mode === 'custom' && (

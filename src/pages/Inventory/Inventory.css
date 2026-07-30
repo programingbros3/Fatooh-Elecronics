@@ -28,7 +28,7 @@
   border-color: var(--color-accent);
 }
 
-.inventory-page__receive-btn {
+.inventory-page__categories-btn {
   white-space: nowrap;
   padding: 10px 18px;
   background-color: transparent;
@@ -39,7 +39,7 @@
   font-weight: 700;
 }
 
-.inventory-page__receive-btn:hover {
+.inventory-page__categories-btn:hover {
   background-color: var(--color-accent);
   color: var(--color-surface);
 }
@@ -107,7 +107,13 @@
   letter-spacing: 1px;
 }
 
-.inventory-table__edit {
+.inventory-table__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.inventory-table__edit,
+.inventory-table__receive {
   background-color: transparent;
   color: var(--color-accent);
   border: 1px solid var(--color-accent);
@@ -116,7 +122,22 @@
   font-size: 13px;
 }
 
-.inventory-table__edit:hover {
+.inventory-table__edit:hover,
+.inventory-table__receive:hover {
   background-color: var(--color-accent);
+  color: var(--color-surface);
+}
+
+.inventory-table__delete {
+  background-color: transparent;
+  color: var(--color-danger);
+  border: 1px solid var(--color-danger);
+  border-radius: var(--radius-sm);
+  padding: 6px 14px;
+  font-size: 13px;
+}
+
+.inventory-table__delete:hover {
+  background-color: var(--color-danger);
   color: var(--color-surface);
 }

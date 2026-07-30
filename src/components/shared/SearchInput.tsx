@@ -10,6 +10,7 @@ interface SearchInputProps {
 
 // خانة بحث عامة بـ debounce مدمج - onChange ينعاد استدعاؤه بس بعد ما يهدأ الكتابة
 // بدون أي مكتبة خارجية (ما في lodash بالمشروع)
+// Enter بيفلش القيمة فورًا بدون انتظار الـ debounce
 export default function SearchInput({
   value,
   onChange,
@@ -33,6 +34,9 @@ export default function SearchInput({
       className="search-input"
       value={localValue}
       onChange={(e) => setLocalValue(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') onChange(localValue)
+      }}
       placeholder={placeholder}
     />
   )

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import DateRangeFilter, { type DateRange } from '../../../components/shared/DateRangeFilter'
 import Badge from '../../../components/shared/Badge'
 import { STATUS_LABEL, STATUS_VARIANT } from '../../../pages/Maintenance/status'
@@ -24,7 +24,11 @@ function escapeHtml(value: string): string {
 // - الإيراد ومتوسط تكلفة الإصلاح وتوزيع كاش/فيزا: بحسب delivered_at (تاريخ التسليم الفعلي)،
 //   لأن الدفعة الحقيقية تصير وقت التسليم لا الاستلام. راجع التعليق أعلى computeMaintenanceReport
 //   بـ reports.ipc.ts وقسم "Maintenance Report" بالسمري لتفاصيل الفرق.
-export default function MaintenanceReport(): JSX.Element {
+interface MaintenanceReportProps {
+  tabs: ReactNode
+}
+
+export default function MaintenanceReport({ tabs }: MaintenanceReportProps): JSX.Element {
   const { showError } = useToast()
   const [range, setRange] = useState<DateRange | null>(null)
   const [report, setReport] = useState<MaintenanceReportResult | null>(null)
@@ -154,6 +158,8 @@ export default function MaintenanceReport(): JSX.Element {
           </button>
         </div>
       </div>
+
+      {tabs}
 
       {loading ? (
         <div className="maintenance-report__state">جارٍ التحميل...</div>

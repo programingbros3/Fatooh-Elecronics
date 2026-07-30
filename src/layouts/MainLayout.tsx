@@ -10,6 +10,7 @@ const NAV_ITEMS = [
   { to: '/inventory', label: 'المخزون' },
   { to: '/sales', label: 'المبيعات' },
   { to: '/maintenance', label: 'الصيانة' },
+  { to: '/invoices', label: 'الفواتير' },
   { to: '/reports', label: 'التقارير' },
   { to: '/daily-cash', label: 'الجرد اليومي' }
 ]
@@ -73,7 +74,6 @@ export default function MainLayout(): JSX.Element {
 
       <div className="main-area">
         <header className="header">
-          <span className="header__shop-name">{shopName}</span>
           <div className="header__meta">
             <span>{user?.full_name}</span>
             <span>

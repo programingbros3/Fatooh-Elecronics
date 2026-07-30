@@ -78,6 +78,8 @@ export interface MaintenanceRequestDetails {
 export interface MaintenanceFilters {
   status?: MaintenanceStatus
   search?: string // اسم الزبون أو رقمه أو اسم الجهاز
+  from?: string // YYYY-MM-DD، على delivered_at - تستخدمها شاشة "الفواتير" الموحّدة
+  to?: string // YYYY-MM-DD، على delivered_at
 }
 
 export interface CreateMaintenanceRequestData {
@@ -357,6 +359,16 @@ export function registerMaintenanceIpc(db: Database.Database): void {
         conditions.push('(customer_name LIKE ? OR customer_phone LIKE ? OR device_name LIKE ?)')
         const term = `%${filters.search.trim()}%`
         params.push(term, term, term)
+      }
+
+      if (filters?.from) {
+        conditions.push('date(delivered_at) >= ?')
+        params.push(filters.from)
+      }
+
+      if (filters?.to) {
+        conditions.push('date(delivered_at) <= ?')
+        params.push(filters.to)
       }
 
       const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''

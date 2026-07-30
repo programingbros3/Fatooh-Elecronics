@@ -156,6 +156,32 @@ export function registerInventoryIpc(db: Database.Database): void {
     })
   )
 
+  ipcMain.handle('inventory:updateCategory', (_event, id: number, name: string) =>
+    handleIpc<Category>(() => {
+      const trimmed = name.trim()
+      if (!trimmed) throw new BusinessError('اسم الفئة إلزامي')
+
+      db.prepare('UPDATE categories SET name = ? WHERE id = ?').run(trimmed, id)
+      return db.prepare('SELECT * FROM categories WHERE id = ?').get(id) as Category
+    })
+  )
+
+  ipcMain.handle('inventory:deleteCategory', (_event, id: number) =>
+    handleIpc<void>(() => {
+      const itemCount = (
+        db.prepare('SELECT COUNT(*) as count FROM items WHERE category_id = ?').get(id) as {
+          count: number
+        }
+      ).count
+
+      if (itemCount > 0) {
+        throw new BusinessError('لا يمكن حذف الفئة لارتباطها بأصناف موجودة')
+      }
+
+      db.prepare('DELETE FROM categories WHERE id = ?').run(id)
+    })
+  )
+
   ipcMain.handle('inventory:getItemByBarcode', (_event, barcode: string) =>
     handleIpc<Item | null>(() => {
       const row = db

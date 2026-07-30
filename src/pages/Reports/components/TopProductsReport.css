@@ -2,8 +2,22 @@
   display: flex;
   align-items: flex-start;
   flex-wrap: wrap;
+  justify-content: space-between;
   gap: 12px;
   margin-bottom: 16px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background-color: var(--color-bg);
+  padding: 12px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.top-products-report__filters {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px;
 }
 
 .top-products-report__select {
@@ -13,14 +27,11 @@
   background-color: var(--color-surface);
   color: var(--color-text);
   font-size: 14px;
-  align-self: flex-start;
 }
 
 .top-products-report__actions {
   display: flex;
   gap: 8px;
-  align-self: flex-start;
-  margin-inline-start: auto;
 }
 
 .top-products-report__actions button {

@@ -9,13 +9,18 @@
 }
 
 .modal {
-  width: min(480px, 90vw);
-  max-height: 85vh;
+  width: min(560px, 92vw);
+  max-height: 90vh;
   overflow-y: auto;
+  overflow-x: hidden;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
   box-shadow: var(--shadow-lg);
+}
+
+.modal--lg {
+  width: min(760px, 96vw);
 }
 
 .modal__header {

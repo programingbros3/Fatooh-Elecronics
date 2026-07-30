@@ -63,6 +63,10 @@ button,
 input,
 select {
   font-family: inherit;
+  /* بدون هيك، الـ line-height الافتراضي لـ button بيطلع أطول بكثير من input/select
+     بنفس font-size ونفس padding (فرق شفناه بالفعل بأشرطة فلاتر التقارير)، فبيصير
+     اختلاف ارتفاع محسوس بين الأزرار وباقي عناصر الفورم جنبها بأي صف واحد */
+  line-height: 1.2;
 }
 
 button {

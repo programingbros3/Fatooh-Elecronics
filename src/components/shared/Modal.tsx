@@ -7,11 +7,18 @@ interface ModalProps {
   onClose: () => void
   title: string
   children: ReactNode
+  size?: 'md' | 'lg'
 }
 
 // الغلاف العام لكل مودالات التطبيق - كل مودال جديد لازم يُبنى فوق هاد المكوّن
 // بدل ما كل وحدة تعمل overlay خاص فيها
-export default function Modal({ isOpen, onClose, title, children }: ModalProps): JSX.Element | null {
+export default function Modal({
+  isOpen,
+  onClose,
+  title,
+  children,
+  size = 'md'
+}: ModalProps): JSX.Element | null {
   useEffect(() => {
     if (!isOpen) return
 
@@ -32,7 +39,7 @@ export default function Modal({ isOpen, onClose, title, children }: ModalProps):
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="modal">
+      <div className={`modal modal--${size}`}>
         <div className="modal__header">
           <h2 className="modal__title">{title}</h2>
           <button className="modal__close" onClick={onClose} aria-label="إغلاق">

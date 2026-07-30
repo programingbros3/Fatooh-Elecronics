@@ -20,32 +20,39 @@ const TABS: { value: ReportsTab; label: string }[] = [
 // بالضبط - لأن الراوتر يعرّف مسار /reports واحد فقط. كل تبويب يحمل فترته الخاصة عبر
 // DateRangeFilter المشترك (لا فترة موحّدة بين التبويبات، فالمستخدم قد يريد مبيعات هالشهر
 // وأرباح السنة كلها بنفس الجلسة).
+//
+// شريط التبويبات بينمرّر لكل مكوّن تقرير كـ prop (tabs) بدل ما يترسم هون مباشرة - المطلوب
+// إن الفلتر وأزرار PDF/Excel (جوّا كل مكوّن تقرير) يطلعوا أول شي تحت العنوان، وبعدهم شريط
+// التبويبات، فكل مكوّن هو اللي بيقرر مكان التبويبات ضمن ترتيبه الداخلي (توولبار ثابت فوق ثم
+// التبويبات ثم المحتوى).
 export default function Reports(): JSX.Element {
   const [tab, setTab] = useState<ReportsTab>('sales')
+
+  const tabsBar = (
+    <div className="reports-page__tabs" role="tablist">
+      {TABS.map((item) => (
+        <button
+          key={item.value}
+          role="tab"
+          aria-selected={tab === item.value}
+          className={`reports-page__tab${tab === item.value ? ' reports-page__tab--active' : ''}`}
+          onClick={() => setTab(item.value)}
+        >
+          {item.label}
+        </button>
+      ))}
+    </div>
+  )
 
   return (
     <div className="reports-page">
       <h1 className="reports-page__title">التقارير</h1>
 
-      <div className="reports-page__tabs" role="tablist">
-        {TABS.map((item) => (
-          <button
-            key={item.value}
-            role="tab"
-            aria-selected={tab === item.value}
-            className={`reports-page__tab${tab === item.value ? ' reports-page__tab--active' : ''}`}
-            onClick={() => setTab(item.value)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
-
-      {tab === 'sales' && <SalesReport />}
-      {tab === 'profit' && <ProfitReport />}
-      {tab === 'topProducts' && <TopProductsReport />}
-      {tab === 'inventoryStatus' && <InventoryStatusReport />}
-      {tab === 'maintenance' && <MaintenanceReport />}
+      {tab === 'sales' && <SalesReport tabs={tabsBar} />}
+      {tab === 'profit' && <ProfitReport tabs={tabsBar} />}
+      {tab === 'topProducts' && <TopProductsReport tabs={tabsBar} />}
+      {tab === 'inventoryStatus' && <InventoryStatusReport tabs={tabsBar} />}
+      {tab === 'maintenance' && <MaintenanceReport tabs={tabsBar} />}
     </div>
   )
 }

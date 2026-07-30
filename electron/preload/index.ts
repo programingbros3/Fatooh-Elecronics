@@ -82,6 +82,10 @@ const api = {
       ipcRenderer.invoke('inventory:getCategories'),
     createCategory: (name: string): Promise<IpcResult<Category>> =>
       ipcRenderer.invoke('inventory:createCategory', name),
+    updateCategory: (id: number, name: string): Promise<IpcResult<Category>> =>
+      ipcRenderer.invoke('inventory:updateCategory', id, name),
+    deleteCategory: (id: number): Promise<IpcResult<void>> =>
+      ipcRenderer.invoke('inventory:deleteCategory', id),
     getItems: (filters?: ItemFilters): Promise<IpcResult<Item[]>> =>
       ipcRenderer.invoke('inventory:getItems', filters),
     getItemByBarcode: (barcode: string): Promise<IpcResult<Item | null>> =>

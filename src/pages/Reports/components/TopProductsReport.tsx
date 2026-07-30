@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import DateRangeFilter, { type DateRange } from '../../../components/shared/DateRangeFilter'
 import type { TopBottomProductRow, TopBottomProductsResult } from '../../../types/reports'
 import { useToast } from '../../../context/ToastContext'
@@ -27,7 +27,11 @@ function escapeHtml(value: string): string {
 // ⚠️ الربح محسوب بسعر الشراء الحالي لا التاريخي (نفس قيد تقرير الأرباح)، والإيراد قبل خصم
 // الفاتورة - راجع التعليق أعلى computeTopBottomProductsReport بـ reports.ipc.ts وقسم
 // "Top/Bottom Products Report" بالسمري.
-export default function TopProductsReport(): JSX.Element {
+interface TopProductsReportProps {
+  tabs: ReactNode
+}
+
+export default function TopProductsReport({ tabs }: TopProductsReportProps): JSX.Element {
   const { showError } = useToast()
   const [range, setRange] = useState<DateRange | null>(null)
   const [limit, setLimit] = useState(DEFAULT_LIMIT)
@@ -177,19 +181,21 @@ export default function TopProductsReport(): JSX.Element {
   return (
     <div className="top-products-report">
       <div className="top-products-report__toolbar">
-        <DateRangeFilter value={range} onChange={setRange} />
+        <div className="top-products-report__filters">
+          <DateRangeFilter value={range} onChange={setRange} />
 
-        <select
-          className="top-products-report__select"
-          value={limit}
-          onChange={(e) => setLimit(Number(e.target.value))}
-        >
-          {LIMIT_OPTIONS.map((option) => (
-            <option key={option} value={option}>
-              أعلى وأدنى {option} أصناف
-            </option>
-          ))}
-        </select>
+          <select
+            className="top-products-report__select"
+            value={limit}
+            onChange={(e) => setLimit(Number(e.target.value))}
+          >
+            {LIMIT_OPTIONS.map((option) => (
+              <option key={option} value={option}>
+                أعلى وأدنى {option} أصناف
+              </option>
+            ))}
+          </select>
+        </div>
 
         <div className="top-products-report__actions">
           <button type="button" onClick={handleExportExcel} disabled={exportDisabled}>
@@ -200,6 +206,8 @@ export default function TopProductsReport(): JSX.Element {
           </button>
         </div>
       </div>
+
+      {tabs}
 
       {loading ? (
         <div className="top-products-report__state">جارٍ التحميل...</div>

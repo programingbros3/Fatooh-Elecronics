@@ -2,18 +2,26 @@
   display: flex;
   align-items: flex-start;
   flex-wrap: wrap;
+  justify-content: space-between;
   gap: 12px;
   margin-bottom: 16px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background-color: var(--color-bg);
+  padding: 12px 0;
+  border-bottom: 1px solid var(--color-border);
 }
 
-.inventory-status-report__filter-group {
+.inventory-status-report__filters {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px;
 }
 
 .inventory-status-report__hint {
-  margin: 0;
+  margin: 0 0 16px;
   font-size: 12px;
   color: var(--color-text-muted);
 }
@@ -25,14 +33,11 @@
   background-color: var(--color-surface);
   color: var(--color-text);
   font-size: 14px;
-  align-self: flex-start;
 }
 
 .inventory-status-report__actions {
   display: flex;
   gap: 8px;
-  align-self: flex-start;
-  margin-inline-start: auto;
 }
 
 .inventory-status-report__actions button {

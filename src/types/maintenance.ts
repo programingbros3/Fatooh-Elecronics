@@ -71,6 +71,8 @@ export interface MaintenanceRequestDetails {
 export interface MaintenanceFilters {
   status?: MaintenanceStatus
   search?: string // اسم الزبون أو رقمه أو اسم الجهاز
+  from?: string // YYYY-MM-DD، على delivered_at - تستخدمها شاشة "الفواتير" الموحّدة
+  to?: string // YYYY-MM-DD، على delivered_at
 }
 
 export interface CreateMaintenanceRequestData {

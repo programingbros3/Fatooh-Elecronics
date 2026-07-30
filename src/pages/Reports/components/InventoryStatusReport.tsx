@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import DateRangeFilter, { type DateRange } from '../../../components/shared/DateRangeFilter'
 import Badge, { type BadgeVariant } from '../../../components/shared/Badge'
 import StatusFilterSelect from '../../../components/shared/StatusFilterSelect'
@@ -59,7 +59,11 @@ function escapeHtml(value: string): string {
 // مطبَّق على last_received_at بس (أي "الأصناف المستلمة بهالفترة") - قرار واعٍ لسد الفجوة
 // بين قاعدة "كل التقارير تستخدم فلتر الفترة" وعدم وجود بيانات كمية تاريخية فعلية.
 // راجع "Inventory Status Report" بـ project summery.md لتفاصيل القرار.
-export default function InventoryStatusReport(): JSX.Element {
+interface InventoryStatusReportProps {
+  tabs: ReactNode
+}
+
+export default function InventoryStatusReport({ tabs }: InventoryStatusReportProps): JSX.Element {
   const { showError } = useToast()
   const [range, setRange] = useState<DateRange | null>(null)
   const [categories, setCategories] = useState<Category[]>([])
@@ -204,35 +208,31 @@ export default function InventoryStatusReport(): JSX.Element {
   return (
     <div className="inventory-status-report">
       <div className="inventory-status-report__toolbar">
-        <div className="inventory-status-report__filter-group">
+        <div className="inventory-status-report__filters">
           <DateRangeFilter value={range} onChange={setRange} />
-          <p className="inventory-status-report__hint">
-            الفلتر يعرض الأصناف المستلمة بهالفترة (last_received_at) - الكمية المعروضة دايمًا
-            الكمية الحالية الفعلية، مش كمية تاريخية.
-          </p>
+
+          <select
+            className="inventory-status-report__select"
+            value={categoryFilter === 'all' ? 'all' : String(categoryFilter)}
+            onChange={(e) =>
+              setCategoryFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))
+            }
+          >
+            <option value="all">كل الفئات</option>
+            {categories.map((category) => (
+              <option key={category.id} value={category.id}>
+                {category.name}
+              </option>
+            ))}
+          </select>
+
+          <StatusFilterSelect
+            value={statusFilter}
+            onChange={setStatusFilter}
+            options={STATUS_OPTIONS}
+            allLabel="كل الحالات"
+          />
         </div>
-
-        <select
-          className="inventory-status-report__select"
-          value={categoryFilter === 'all' ? 'all' : String(categoryFilter)}
-          onChange={(e) =>
-            setCategoryFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))
-          }
-        >
-          <option value="all">كل الفئات</option>
-          {categories.map((category) => (
-            <option key={category.id} value={category.id}>
-              {category.name}
-            </option>
-          ))}
-        </select>
-
-        <StatusFilterSelect
-          value={statusFilter}
-          onChange={setStatusFilter}
-          options={STATUS_OPTIONS}
-          allLabel="كل الحالات"
-        />
 
         <div className="inventory-status-report__actions">
           <button type="button" onClick={handleExportExcel} disabled={exportDisabled}>
@@ -243,6 +243,13 @@ export default function InventoryStatusReport(): JSX.Element {
           </button>
         </div>
       </div>
+
+      <p className="inventory-status-report__hint">
+        الفلتر يعرض الأصناف المستلمة بهالفترة (last_received_at) - الكمية المعروضة دايمًا الكمية
+        الحالية الفعلية، مش كمية تاريخية.
+      </p>
+
+      {tabs}
 
       {summary && (
         <div className="inventory-status-report__summary">

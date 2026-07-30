@@ -4,6 +4,7 @@ import type { CreateInvoiceData } from '../../../types/sales'
 import type { PriceType, PaymentMethod, WarrantyUnit } from '../../../types/shared'
 import Badge, { type BadgeVariant } from '../../../components/shared/Badge'
 import ItemPicker from '../../../components/shared/ItemPicker'
+import { useBarcodeAutoScan } from '../../../hooks/useBarcodeAutoScan'
 import { useAuth } from '../../../context/AuthContext'
 import { useToast } from '../../../context/ToastContext'
 import { unwrapOrThrow } from '../../../utils/ipcResult'
@@ -57,10 +58,10 @@ function unitPriceOf(item: Item, priceType: PriceType): number {
 }
 
 interface NewSaleProps {
-  onInvoiceCreated: () => void
+  onInvoiceCreated?: () => void
 }
 
-export default function NewSale({ onInvoiceCreated }: NewSaleProps): JSX.Element {
+export default function NewSale({ onInvoiceCreated }: NewSaleProps = {}): JSX.Element {
   const { user } = useAuth()
   const { showSuccess, showError } = useToast()
   const [lines, setLines] = useState<CartLine[]>([])
@@ -122,25 +123,32 @@ export default function NewSale({ onInvoiceCreated }: NewSaleProps): JSX.Element
     )
   }
 
-  // مسح مباشر بالباركود: قارئ الباركود بيكتب الأرقام وبيبعت Enter، فبنضيف الصنف مباشرة
+  // مسح باركود: بيتلاقى الصنف وينضاف تلقائيًا لما الكتابة تهدأ - بدون الحاجة لـ Enter،
+  // لأنه مش كل قارئ باركود مهيّأ يبعتها. notifyIfMissing بس لما المستخدم يضغط Enter
+  // بنفسه (تأكيد صريح إنه خلص الإدخال) حتى ما تظهر رسالة خطأ وهو لسا عم يكتب يدويًا
+  async function lookupAndAddByBarcode(code: string, notifyIfMissing: boolean): Promise<void> {
+    try {
+      const item = unwrapOrThrow(await window.api.inventory.getItemByBarcode(code))
+      if (!item) {
+        if (notifyIfMissing) showError('ما في صنف بهذا الباركود')
+        return
+      }
+      addItem(item)
+      setBarcode('')
+    } catch (err) {
+      if (notifyIfMissing) showError(err instanceof Error ? err.message : 'تعذّر البحث بالباركود')
+    }
+  }
+
+  useBarcodeAutoScan(barcode, (code) => void lookupAndAddByBarcode(code, false))
+
   async function handleBarcodeKeyDown(e: React.KeyboardEvent<HTMLInputElement>): Promise<void> {
     if (e.key !== 'Enter') return
     e.preventDefault()
 
     const code = barcode.trim()
     if (!code) return
-
-    try {
-      const item = unwrapOrThrow(await window.api.inventory.getItemByBarcode(code))
-      if (!item) {
-        showError('ما في صنف بهذا الباركود')
-        return
-      }
-      addItem(item)
-      setBarcode('')
-    } catch (err) {
-      showError(err instanceof Error ? err.message : 'تعذّر البحث بالباركود')
-    }
+    await lookupAndAddByBarcode(code, true)
   }
 
   function updateLineQuantity(itemId: number, value: string): void {
@@ -245,7 +253,7 @@ export default function NewSale({ onInvoiceCreated }: NewSaleProps): JSX.Element
       const details = unwrapOrThrow(await window.api.sales.createInvoice(data))
       showSuccess(`تم إتمام البيع - فاتورة رقم ${details.invoice.invoice_number}`)
       resetForm()
-      onInvoiceCreated()
+      onInvoiceCreated?.()
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'تعذّر إتمام عملية البيع')
     } finally {
@@ -272,7 +280,7 @@ export default function NewSale({ onInvoiceCreated }: NewSaleProps): JSX.Element
             value={barcode}
             onChange={(e) => setBarcode(e.target.value)}
             onKeyDown={handleBarcodeKeyDown}
-            placeholder="امسح الباركود ثم Enter"
+            placeholder="امسح الباركود"
           />
         </div>
 

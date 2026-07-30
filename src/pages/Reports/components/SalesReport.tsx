@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import DateRangeFilter, { type DateRange } from '../../../components/shared/DateRangeFilter'
 import type { SalesReportResult } from '../../../types/reports'
 import { useToast } from '../../../context/ToastContext'
@@ -27,7 +27,11 @@ function formatPeriod(period: string, granularity: SalesReportResult['granularit
 // الخصومات، توزيع كاش/فيزا، صافي بعد المرتجعات). يقرأ من invoices/returns لا من transactions
 // عمداً - راجع التعليق أعلى computeSalesReport بـ reports.ipc.ts وقسم "Sales Report" بالسمري
 // لسبب ذلك (الجرد اليومي مستقبلاً هو من سيقرأ transactions حصرًا).
-export default function SalesReport(): JSX.Element {
+interface SalesReportProps {
+  tabs: ReactNode
+}
+
+export default function SalesReport({ tabs }: SalesReportProps): JSX.Element {
   const { showError } = useToast()
   const [range, setRange] = useState<DateRange | null>(null)
   const [report, setReport] = useState<SalesReportResult | null>(null)
@@ -161,6 +165,8 @@ export default function SalesReport(): JSX.Element {
           </button>
         </div>
       </div>
+
+      {tabs}
 
       {loading ? (
         <div className="sales-report__state">جارٍ التحميل...</div>
