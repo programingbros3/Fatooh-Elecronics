@@ -387,7 +387,7 @@ Renderer source is under `src`.
   - Styles the sidebar, header, content area, navigation links, and logout button.
 
 ### Pages
-The app includes several page components. Most are currently placeholders.
+كل صفحات التطبيق صارت شاشات حقيقية موصولة بالـ IPC — **ما ضل ولا placeholder واحد**.
 
 - `src/pages/Login/Login.tsx`
   - Single centered login card with the shop brand (logo mark, "فتوح للإلكترونيات", tagline) above a password field (plus a show/hide toggle for the password).
@@ -398,8 +398,9 @@ The app includes several page components. Most are currently placeholders.
 - `src/pages/Login/Login.css`
   - Styles the login page: a centered card on the app background, with the brand mark/name/tagline, a divider, then the form — following the design system in `src/styles/theme.css`.
 
-- `src/pages/Dashboard/Dashboard.tsx`
-  - Shows a placeholder page titled `الرئيسية`.
+- `src/pages/Dashboard/Dashboard.tsx` / `.css`
+  - شاشة "نظرة سريعة" حقيقية على يوم العمل الحالي (خمس كتل)، موصولة بقنوات قائمة فقط بلا أي قناة IPC أو جدول جديد.
+  - **الموثَّق كاملاً في قسم "Dashboard (الرئيسية)" بالأسفل** — هو المرجع لهذه الصفحة ولمصادر بياناتها.
 
 - `src/pages/Inventory/Inventory.tsx`
   - The real inventory list screen, wired to `window.api.inventory.getCategories` and `window.api.inventory.getItems` (no more mock data).
@@ -445,7 +446,7 @@ The app includes several page components. Most are currently placeholders.
   - **Fully documented in the "Daily Cash Module" section below** — that section is the reference for both this page and its IPC layer.
 
 - `src/components/PlaceholderPage.tsx`
-  - Reusable placeholder component for unfinished pages.
+  - مكوّن placeholder عام كان يُستخدم للصفحات غير المبنية. **بلا أي مستهلك الآن** بعد ما صارت `Dashboard` شاشة حقيقية (كانت آخر من يستورده) — الملف موجود ولم يُحذف، لكن لا تبنِ عليه شاشة جديدة.
 
 ### Shared Components
 `src/components/shared/` holds generic UI building blocks meant to be reused by every feature module (inventory, sales, maintenance, reports, daily cash). **Reusing these is mandatory** — no module should hand-roll its own modal, badge, search box, or notification system. `src/pages/Inventory/Inventory.tsx` is the worked example of how to consume them.
@@ -1180,6 +1181,44 @@ upsert على `count_date`. يرفض يوماً مُقفلاً، ويرفض قي
 
 **`e2e-temp.cjs` و`dailycash-verify.cjs` أُعيد تشغيلهما بعد هذه الوحدة: 91/91 و45/45 لا يزالان ناجحين** (الوحدة لمست `ipc/index.ts` و`preload/index.ts` و`MainLayout` المشتركين).
 
+## Dashboard (الرئيسية)
+شاشة `/dashboard` — أول شاشة يشوفها الموظف بعد الدخول، وهي **نظرة سريعة على يوم العمل الحالي فقط**: مبيعات اليوم، حالة جرد اليوم، تنبيهات المخزون، تنبيهات الصيانة، واختصارات للشاشات الأكثر استخدامًا.
+
+**🔒 ما في أي قناة IPC ولا جدول قاعدة بيانات خاص بهذه الشاشة.** كل بياناتها تجي من قنوات كانت موجودة أصلاً لوحدات أخرى، والشاشة قراءة صرفة — لا تكتب شيئًا ولا تلمس `transactions`.
+
+### Design decisions (read before changing anything here)
+
+| القرار | السبب |
+|---|---|
+| **مبيعات اليوم من `dailyCash:getSummary(date).movement` لا من `sales:getInvoices`** | `movement` هو تفصيل حركة اليوم كما حسبه الباك اند من دفتر `transactions` (`salesCash`/`salesVisa` جاهزتان)، فأخذها منه يعني إن رقم الرئيسية **هو نفسه رقم شاشة الجرد بالضبط** بلا مصدر ثانٍ يمكن أن ينفصل عنه بصمت. جمع الفواتير بالواجهة كان بيصير حسابًا موازيًا لمعادلة موجودة أصلاً بالباك اند — نفس القاعدة اللي تمنع أي وحدة من إعادة اشتقاق مجاميع النقد بنفسها (انظر "The `transactions` Table"). |
+| **الأعداد الأربعة = `.length` لقوائم راجعة من قنوات الفلترة الموجودة** | `inventory:getItems({ status })` و`maintenance:getRequests({ status })` تفلتران بالسيرفر أصلاً (`itemStatusCondition` و`status = ?`)، فطول القائمة الراجعة هو العدد المطلوب بلا قناة عدّ جديدة. القرار واعٍ: قناة `count` مخصصة كانت أخفّ على الشبكة نظريًا، لكنها قناة IPC جديدة + تعديل `preload/index.ts` + `global.d.ts` مقابل فرق غير محسوس بتطبيق محلي على SQLite. |
+| **تاريخ اليوم مبني يدويًا (`YYYY-MM-DD`) لا `toISOString`** | نفس `todayLocal()` بـ `DailyCash.tsx` حرفيًا: `toISOString` تحوّل لـ UTC فينزاح اليوم بالمناطق الزمنية السالبة، فتعرض الرئيسية مبيعات يوم غير اليوم اللي بتعرضه شاشة الجرد. التكرار البسيط بين الشاشتين مقبول (دالة سطرين محلية بكل ملف) ولم تُستخرج لـ `src/utils/format.ts` لأنها ليست تنسيقًا. **التاريخ يُثبَّت بـ `useState(todayLocal)` مرة واحدة** فلا يعاد بناؤه بكل render ولا يُدخل الـ effect بحلقة. |
+| **الخمس استدعاءات بـ `Promise.all` وحالة تحميل واحدة** | ما في اعتماد بين أي اثنين منها، فتشغيلها بالتتابع كان بيضاعف زمن فتح أول شاشة بعد الدخول بلا فايدة. وفشل أي واحد منها يسقط الشاشة كلها لحالة `لا يوجد نتائج` + توست خطأ عبر `useToast().showError` — نظرة سريعة ناقصة صامتة أسوأ من رسالة خطأ صريحة. |
+| **رسالة إيجابية بدل بطاقتَي مخزون بصفرين** | بطاقتان بقيمة `0` بلونين تحذيريين بتشدّان النظر لتنبيه غير موجود. لما يكون العددان صفرًا تُعرض سطر واحد (`المخزون تمام - ...`) بلون النجاح. تنبيهات الصيانة **لا** تتبع هذا النمط عن قصد: "قيد التصليح" رقم تشغيلي مفيد حتى لو صفر، مش تنبيهًا. |
+| **"جاهزة للتسليم" هي التنبيه المُبرَز بصريًا** | هي وحدها تعني **زبون مستني جهازه**، بعكس "قارب على الانتهاء" (شغل مشتريات يحتمل التأخير) و"قيد التصليح" (الوضع الطبيعي). الإبراز (حدّ + خلفية `color-mix` بلون النجاح + سطر تلميح) يظهر **فقط لما العدد > 0**، فلا يصير الإبراز دائمًا فيفقد معناه. |
+
+### Frontend — `src/pages/Dashboard/Dashboard.tsx` / `.css`
+مكوّن واحد بلا مكوّنات فرعية ولا تبويبات (الراوتر يعرّف `/dashboard` واحدًا، وما في إلا سياق واحد هون — نفس منطق `DailyCash.tsx`). كل الأرقام المالية عبر `formatCurrency`، والتاريخ المعروض عبر `formatDate(today, 'long')`، وفك `IpcResult` عبر `unwrapOrThrow`، والإشعارات عبر `useToast`، والتنقل عبر `useNavigate` من `react-router-dom`. حالة التحميل بنص `جارٍ التحميل...` وحالة الفشل بنص `لا يوجد نتائج` — نفس صياغة بقية الشاشات.
+
+الكتل الخمس ومصدر بيانات كل واحدة:
+
+| الكتلة | المعروض | المصدر |
+|---|---|---|
+| **1. مبيعات اليوم** | بطاقتان: مبيعات كاش، مبيعات فيزا (عبر `formatCurrency`) | `dailyCash.getSummary(today).movement.salesCash` / `.salesVisa` |
+| **2. حالة الجرد** | `Badge` المشترك: `success` + `مُقفل` لو `isClosed`، `warning` + `مفتوح` لو لسا مفتوح؛ وزر "الذهاب للجرد اليومي" → `/daily-cash` | `dailyCash.getSummary(today).isClosed` |
+| **3. تنبيهات المخزون** | بطاقتا عدد: "أصناف قاربت على الانتهاء" بـ `--color-warning`، "أصناف منتهية" بـ `--color-danger`؛ أو رسالة إيجابية واحدة لو العددان صفر. وزر "عرض المخزون" → `/inventory` | `inventory.getItems({ status: 'low' }).length` و`inventory.getItems({ status: 'out' }).length` |
+| **4. تنبيهات الصيانة** | بطاقتا عدد: "طلبات جاهزة للتسليم" بـ `--color-success` (**مُبرَزة بحدّ وخلفية وسطر تلميح لما تكون > 0**)، "طلبات قيد التصليح" بلون محايد (`--color-text-muted`). وزر "عرض طلبات الصيانة" → `/maintenance` | `maintenance.getRequests({ status: 'repaired' }).length` و`maintenance.getRequests({ status: 'in_progress' }).length` |
+| **5. اختصارات سريعة** | صف من ثلاثة أزرار كبيرة: "بيع جديد" → `/sales`، "استلام جهاز صيانة" → `/maintenance`، "الجرد اليومي" → `/daily-cash` | لا بيانات — تنقّل فقط |
+
+- **أزرار الاختصارات نصية بلا أيقونات**: `lucide-react` (أو أي مكتبة أيقونات) **ليست من تبعيات المشروع** — انظر "Key Dependencies" — فلم تُضَف تبعية جديدة لأجل ثلاث أيقونات بشاشة واحدة.
+- **`Badge` المشترك مستخدَم كما هو** (لا badge محلي — نفس المخالفة التي أُصلحت بـ `DailyCash` في مراجعة يوم 6)، والتحويل من "مُقفل/مفتوح" إلى `BadgeVariant` يقع عند نقطة الاستخدام كما ينص قسم Shared Components.
+- **`Dashboard.css`: صفر قيمة لون صريحة** — كل الألوان من متغيرات `theme.css` (**لم يُضَف أي متغيّر لون جديد**)، والشفافية عبر `color-mix(in srgb, var(--color-X) N%, transparent)` لا `rgba()` (نمط ما بعد مراجعة يوم 6). RTL كامل بلا أي `direction: ltr`.
+- **التباعد وأحجام العناوين مطابقة لبقية الشاشات** كما هو موثَّق بـ "Design Consistency Review": عنوان الشاشة `20px` + `margin: 0 0 20px`، عنوان القسم `15px` + `margin: 0 0 14px`، بطاقة القسم `16px 18px` + `margin-bottom: 20px`، البطاقات `gap: 12px`، وحالة الشاشة `48px 0`.
+- **`MainLayout.tsx` و`App.tsx` لم يُلمَسا** — المسار `/dashboard` وبند التنقل كانا موجودين أصلاً، والتغيير كله محصور بملفَّي هذه الصفحة.
+
+### Test coverage
+**لا تغطية آلية لهذه الشاشة** (لا مرحلة بـ `e2e-temp.cjs` ولا سكربت تحقق مستقل مثل `dailycash-verify.cjs`/`backup-verify.cjs`) — **نقطة مفتوحة موثَّقة، ليست تغطية مفترضة.** التحقق المُنفَّذ: `typecheck` نظيف و`npm run build` نظيف (الشاشة تُحزَّم فعلاً بحزمة الـ renderer). الشاشة قراءة صرفة على قنوات مغطّاة أصلاً بسكربتات وحداتها (`dailyCash:getSummary` بـ `dailycash-verify.cjs`، و`inventory:getItems`/`maintenance:getRequests` بمرحلتَي المخزون والصيانة بـ `e2e-temp.cjs`)، فالمخاطرة محصورة بالعرض لا بالبيانات — لكن أي فريق يريد تثبيتها يضيف مرحلة تقرأ الأعداد من الـ DOM وتقارنها بصفوف القاعدة، بنفس أسلوب بقية السكربتات.
+
 ## Project Behavior and Flow
 1. Electron starts and opens the main window.
 2. The main process initializes the SQLite database, applies the `schema.sql` migrations, then runs the additive-column step (`addMissingColumns`) so an existing database picks up columns added to tables it already has.
@@ -1222,11 +1261,12 @@ upsert على `count_date`. يرفض يوماً مُقفلاً، ويرفض قي
 - **دورة دفتر `transactions` صارت مكتملة: كاتبان وقارئ واحد.** المبيعات تكتب `sale`/`return`، والصيانة تكتب `maintenance_delivery` عند التسليم فقط، و**`DailyCash` منجَزة الآن وتقرأ من هذا الجدول فعلياً** — عبر استعلام واحد (`computeDayMovement` بـ `dailyCash.ipc.ts`) مفلتر بـ `date(created_at)` ومجمَّع بـ `type, payment_method`، **بلا أي إعادة اشتقاق للمجاميع من `invoices`/`returns`/`maintenance_requests`**. مُتحقَّق منه فعلياً بـ `dailycash-verify.cjs` (المتوقع يطابق الحساب اليدوي من صفوف الدفتر تماماً). انظر قسم **Daily Cash Module**.
 - **الضمان صار مطبَّقاً بالمسارين معاً (الصيانة والمبيعات).** المساران منفصلان تماماً (`maintenance_request_id` مقابل `invoice_item_id`)، بلا أي كود مشترك بينهما غير `computeWarrantyEndDate` بـ `electron/main/utils/warranty.ts` — انظر جدول المقارنة في قسم "Maintenance Module". لا تفترض أن تعديل أحد المسارين يمس الثاني.
 - **إضافة عمود إلى جدول موجود لا تكفي بتعديل `schema.sql` وحده**، لأن كل تعريفاته `CREATE TABLE IF NOT EXISTS` فتتخطاها قاعدة البيانات القائمة. يجب إضافة العمود أيضاً إلى `ADDED_COLUMNS` في `migrate.ts`، مع الانتباه إلى أن `ALTER TABLE ADD COLUMN` لا يستطيع إضافة قيد `CHECK` أو `UNIQUE`.
-- `Dashboard` is the only remaining full placeholder. **`DailyCash` is now a real, IPC-wired module** (opening cash, expected cash/visa computed from `transactions`, cash withdrawals, and a close/count flow that refuses to save an unexplained difference) — see "Daily Cash Module". **`Reports` is complete (five of five):** its shared foundation (`DateRangeFilter`, `src/utils/export.ts`, `reports.ipc.ts`, the five-tab shell) plus all five real reports — `InventoryStatusReport`, `ProfitReport`, `SalesReport`, `MaintenanceReport`, and `TopProductsReport` — see "Reports Module — Shared Foundation".
+- **`Dashboard` is now a real screen — no placeholder page is left anywhere in the app.** It's a read-only "quick look at today" in five blocks: today's cash/visa sales, whether today's cash count is closed, low/out-of-stock item counts, ready-for-pickup/in-repair request counts, and three navigation shortcuts. **It adds no IPC channel and no table** — every number comes from channels that already existed (`dailyCash:getSummary` for the sales figures and the closed flag, `inventory:getItems`/`maintenance:getRequests` with their existing status filters for the four counts) — see "Dashboard (الرئيسية)". `src/components/PlaceholderPage.tsx` still exists but has no consumer left. **`DailyCash` is now a real, IPC-wired module** (opening cash, expected cash/visa computed from `transactions`, cash withdrawals, and a close/count flow that refuses to save an unexplained difference) — see "Daily Cash Module". **`Reports` is complete (five of five):** its shared foundation (`DateRangeFilter`, `src/utils/export.ts`, `reports.ipc.ts`, the five-tab shell) plus all five real reports — `InventoryStatusReport`, `ProfitReport`, `SalesReport`, `MaintenanceReport`, and `TopProductsReport` — see "Reports Module — Shared Foundation".
 - Settings are stored in SQLite and can be read/written through secure IPC.
 
 ## Recommended Next Steps for Developers
-- Implement real page content for the dashboard — the last remaining placeholder module (reports is complete five of five, and daily cash is done — see "Daily Cash Module").
+- **كل الوحدات المخطَّطة منجَزة الآن** (مخزون، مبيعات، صيانة، تقارير خمسة من خمسة، جرد يومي، نسخ احتياطي، والرئيسية) — ما ضل ولا placeholder. النقاط المتبقية أدناه تحسينات وقرارات مؤجَّلة لا وحدات ناقصة.
+- **تغطية آلية للرئيسية**: هي الشاشة الوحيدة بلا مرحلة بـ `e2e-temp.cjs` ولا سكربت تحقق مستقل (انظر "Test coverage" بقسم "Dashboard (الرئيسية)"). لو أراد الفريق تثبيتها: مرحلة تقرأ الأعداد وأرقام المبيعات من الـ DOM وتقارنها بصفوف القاعدة، بنفس أسلوب `dailycash-verify.cjs`.
 - Consider whether the "Inventory Status Report" period-filter decision (filtering on `last_received_at` since there's no historical quantity table) needs explicit client confirmation — flagged as a conscious placeholder, not a final decision, in that section.
 - Consider whether "Profit Report"'s use of the *current* `purchase_price` (instead of the price at time of sale) needs a schema change — the documented future option is adding `invoice_items.purchase_price_at_sale`, not implemented yet.
 - Consider whether "مستلم" needs to become a real `status` value distinct from `in_progress` — it deliberately was not added, because changing the `CHECK` constraint requires a full table rebuild (see Design decisions in the Maintenance Module).
