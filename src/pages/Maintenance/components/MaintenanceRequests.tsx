@@ -1,13 +1,17 @@
 import { useEffect, useState } from 'react'
+import { usePersistedState } from '../../../hooks/usePersistedState'
 import type { MaintenanceRequest, MaintenanceFilters, MaintenanceStatus } from '../../../types/maintenance'
 import Badge from '../../../components/shared/Badge'
 import SearchInput from '../../../components/shared/SearchInput'
 import StatusFilterSelect from '../../../components/shared/StatusFilterSelect'
+import PageSizeSelect, { PAGE_SIZE_OPTIONS } from '../../../components/shared/PageSizeSelect'
+import Pagination from '../../../components/shared/Pagination'
 import MaintenanceRequestDetailsModal from './MaintenanceRequestDetailsModal'
-import { useToast } from '../../../context/ToastContext'
 import { unwrapOrThrow } from '../../../utils/ipcResult'
 import { formatCurrency, formatDateTime } from '../../../utils/format'
 import { STATUS_LABEL, STATUS_VARIANT, STATUS_OPTIONS, PAYMENT_METHOD_LABEL } from '../status'
+import { useLatestRequest } from '../../../hooks/useLatestRequest'
+import { useAuth } from '../../../context/AuthContext'
 import './MaintenanceRequests.css'
 
 interface MaintenanceRequestsProps {
@@ -15,43 +19,68 @@ interface MaintenanceRequestsProps {
   reloadToken: number
 }
 
-export default function MaintenanceRequests({ reloadToken }: MaintenanceRequestsProps): JSX.Element {
-  const { showError } = useToast()
-  const [requests, setRequests] = useState<MaintenanceRequest[]>([])
-  const [loading, setLoading] = useState(true)
-  const [search, setSearch] = useState('')
-  const [status, setStatus] = useState<MaintenanceStatus | 'all'>('all')
+export default function MaintenanceRequests({ reloadToken }: MaintenanceRequestsProps): React.JSX.Element {
+  const { user } = useAuth()
+  const namespace = `user:${user?.id ?? 'anonymous'}`
+  const [search, setSearch] = usePersistedState('maintenance:requests:search', '', {
+    namespace,
+    version: 1,
+    validate: (value): value is string => typeof value === 'string' && value.length <= 200
+  })
+  const [status, setStatus] = usePersistedState<MaintenanceStatus | 'all'>(
+    'maintenance:requests:status',
+    'all',
+    {
+      namespace,
+      version: 1,
+      validate: (value): value is MaintenanceStatus | 'all' =>
+        value === 'all' ||
+        (typeof value === 'string' && Object.prototype.hasOwnProperty.call(STATUS_LABEL, value))
+    }
+  )
   const [selectedRequestId, setSelectedRequestId] = useState<number | null>(null)
   // يُزاد بعد أي تعديل من مودال التفاصيل (عملية جديدة، تغيير حالة، تسليم)
   const [localReloadToken, setLocalReloadToken] = useState(0)
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = usePersistedState('maintenance:requests:pageSize', 50, {
+    version: 1,
+    validate: (value): value is number =>
+      PAGE_SIZE_OPTIONS.includes(value as (typeof PAGE_SIZE_OPTIONS)[number])
+  })
 
   useEffect(() => {
-    let cancelled = false
-    setLoading(true)
+    setPage(1)
+  }, [search, status, pageSize])
 
-    // الفلترة كلها SQL-side بالـ handler، ما في أي فلترة بالمكوّن
-    const filters: MaintenanceFilters = {}
-    if (search.trim()) filters.search = search.trim()
-    if (status !== 'all') filters.status = status
-
-    window.api.maintenance
-      .getRequests(filters)
-      .then((result) => {
-        if (cancelled) return
-        setRequests(unwrapOrThrow(result))
-      })
-      .catch((err) => {
-        if (cancelled) return
-        showError(err instanceof Error ? err.message : 'تعذّر تحميل طلبات الصيانة')
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [search, status, reloadToken, localReloadToken, showError])
+  const listQuery = { search, status, page, pageSize }
+  const listQueryKey = `${search}|${status}|${page}|${pageSize}|${reloadToken}|${localReloadToken}`
+  const {
+    data: listData,
+    error: loadError,
+    loading,
+    retry
+  } = useLatestRequest(
+    listQueryKey,
+    listQuery,
+    async (query) => {
+      const filters: MaintenanceFilters = {}
+      if (query.search.trim()) filters.search = query.search.trim()
+      if (query.status !== 'all') filters.status = query.status
+      const pagedFilters: MaintenanceFilters = {
+        ...filters,
+        limit: query.pageSize,
+        offset: (query.page - 1) * query.pageSize
+      }
+      const [requestsResult, countResult] = await Promise.all([
+        window.api.maintenance.getRequests(pagedFilters),
+        window.api.maintenance.getRequestsCount(filters)
+      ])
+      return { requests: unwrapOrThrow(requestsResult), total: unwrapOrThrow(countResult) }
+    },
+    'تعذّر تحميل طلبات الصيانة'
+  )
+  const requests: MaintenanceRequest[] = listData?.requests ?? []
+  const total = listData?.total ?? 0
 
   return (
     <div className="requests-list">
@@ -67,10 +96,16 @@ export default function MaintenanceRequests({ reloadToken }: MaintenanceRequests
           options={STATUS_OPTIONS}
           allLabel="كل الحالات"
         />
+        <PageSizeSelect value={pageSize} onChange={setPageSize} />
       </div>
 
       {loading ? (
         <div className="requests-list__state">جارٍ التحميل...</div>
+      ) : loadError ? (
+        <div className="requests-list__state requests-list__state--error" role="alert">
+          <span>{loadError}</span>
+          <button type="button" onClick={retry}>إعادة المحاولة</button>
+        </div>
       ) : requests.length === 0 ? (
         <div className="requests-list__state">لا يوجد نتائج</div>
       ) : (
@@ -89,7 +124,21 @@ export default function MaintenanceRequests({ reloadToken }: MaintenanceRequests
           </thead>
           <tbody>
             {requests.map((request) => (
-              <tr key={request.id} className="requests-list__row">
+              <tr
+                key={request.id}
+                className="requests-list__row"
+                role="button"
+                tabIndex={0}
+                aria-label={`فتح تفاصيل طلب صيانة ${request.device_name}`}
+                onClick={() => setSelectedRequestId(request.id)}
+                onKeyDown={(event) => {
+                  if (event.target !== event.currentTarget) return
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault()
+                    setSelectedRequestId(request.id)
+                  }
+                }}
+              >
                 <td>{request.device_name}</td>
                 <td>{request.customer_name ?? 'غير معروف'}</td>
                 <td>{request.customer_phone ?? '—'}</td>
@@ -110,7 +159,10 @@ export default function MaintenanceRequests({ reloadToken }: MaintenanceRequests
                   <button
                     type="button"
                     className="requests-list__details"
-                    onClick={() => setSelectedRequestId(request.id)}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      setSelectedRequestId(request.id)
+                    }}
                   >
                     تفاصيل
                   </button>
@@ -120,6 +172,8 @@ export default function MaintenanceRequests({ reloadToken }: MaintenanceRequests
           </tbody>
         </table>
       )}
+
+      <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} />
 
       <MaintenanceRequestDetailsModal
         requestId={selectedRequestId}

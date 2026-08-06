@@ -7,29 +7,33 @@
 
 .date-range-filter__modes {
   display: flex;
+  background-color: var(--color-surface-alt);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
+  border-radius: var(--radius-full);
+  padding: 4px;
+  gap: 2px;
 }
 
 .date-range-filter__mode-btn {
-  padding: 10px 16px;
-  background-color: var(--color-surface);
+  padding: 8px 16px;
+  background-color: transparent;
   color: var(--color-text-muted);
   border: none;
+  border-radius: var(--radius-full);
   font-size: 14px;
   font-weight: 700;
   white-space: nowrap;
 }
 
 .date-range-filter__mode-btn:hover {
-  background-color: var(--color-surface-alt);
+  color: var(--color-text);
 }
 
 .date-range-filter__mode-btn--active,
 .date-range-filter__mode-btn--active:hover {
   background-color: var(--color-accent);
-  color: var(--color-surface);
+  color: var(--color-accent-text);
+  box-shadow: var(--shadow-accent);
 }
 
 .date-range-filter__field {
@@ -41,7 +45,7 @@
 .date-range-filter__field input,
 .date-range-filter__field select {
   padding: 10px 12px;
-  border: 1px solid var(--color-border);
+  border: 1.5px solid var(--color-input-border);
   border-radius: var(--radius-sm);
   background-color: var(--color-surface);
   color: var(--color-text);

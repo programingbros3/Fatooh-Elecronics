@@ -66,7 +66,7 @@ export default function ItemFormModal({
   onClose,
   onSaved,
   onCategoryCreated
-}: ItemFormModalProps): JSX.Element {
+}: ItemFormModalProps): React.JSX.Element {
   const { showSuccess } = useToast()
   const [fields, setFields] = useState<FormFields>(EMPTY_FORM)
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof FormFields, string>>>({})

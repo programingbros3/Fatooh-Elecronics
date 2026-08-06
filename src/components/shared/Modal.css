@@ -1,7 +1,8 @@
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: color-mix(in srgb, var(--color-primary) 50%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 55%, transparent);
+  backdrop-filter: blur(2px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -15,7 +16,7 @@
   overflow-x: hidden;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
 }
 
@@ -27,24 +28,36 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 16px 20px;
+  padding: 18px 22px;
   border-bottom: 1px solid var(--color-border);
 }
 
 .modal__title {
   margin: 0;
-  font-size: 17px;
-  color: var(--color-primary);
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--color-text);
 }
 
 .modal__close {
-  background: none;
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-surface-alt);
   border: none;
-  font-size: 20px;
+  border-radius: var(--radius-full);
+  font-size: 18px;
   line-height: 1;
   color: var(--color-text-muted);
 }
 
+.modal__close:hover {
+  background-color: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
 .modal__body {
-  padding: 20px;
+  padding: 22px;
 }

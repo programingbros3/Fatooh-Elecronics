@@ -17,7 +17,7 @@ export default function ItemPicker({
   onSelect,
   placeholder = 'ابحث عن صنف بالاسم...',
   debounceMs = 300
-}: ItemPickerProps): JSX.Element {
+}: ItemPickerProps): React.JSX.Element {
   const { showError } = useToast()
   const [query, setQuery] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')

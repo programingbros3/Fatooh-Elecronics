@@ -13,27 +13,39 @@ export interface CreateWarrantyData {
 
 export const WARRANTY_UNITS: readonly WarrantyUnit[] = ['day', 'week', 'month', 'year']
 
+function daysInUtcMonth(year: number, monthIndex: number): number {
+  return new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate()
+}
+
 // نفس منطق src/utils/warranty.ts حرفياً (setMonth/setFullYear لا ضرب بعدد أيام تقريبي)
 // بيشتغل على تاريخ بصيغة YYYY-MM-DD وبيرجع نفس الصيغة، فبتنقرأ محليًا بالواجهة بدون انزياح يوم
 export function computeWarrantyEndDate(startDate: string, warranty: CreateWarrantyData): string {
   const [year, month, day] = startDate.split('-').map(Number)
-  const end = new Date(year, month - 1, day)
+  const end = new Date(Date.UTC(year, month - 1, day))
 
   switch (warranty.durationUnit) {
     case 'day':
-      end.setDate(end.getDate() + warranty.durationValue)
+      end.setUTCDate(end.getUTCDate() + warranty.durationValue)
       break
     case 'week':
-      end.setDate(end.getDate() + warranty.durationValue * 7)
+      end.setUTCDate(end.getUTCDate() + warranty.durationValue * 7)
       break
     case 'month':
-      end.setMonth(end.getMonth() + warranty.durationValue)
+      {
+        const targetMonth = month - 1 + warranty.durationValue
+        const targetYear = year + Math.floor(targetMonth / 12)
+        const normalizedMonth = ((targetMonth % 12) + 12) % 12
+        end.setUTCFullYear(targetYear, normalizedMonth, Math.min(day, daysInUtcMonth(targetYear, normalizedMonth)))
+      }
       break
     case 'year':
-      end.setFullYear(end.getFullYear() + warranty.durationValue)
+      {
+        const targetYear = year + warranty.durationValue
+        end.setUTCFullYear(targetYear, month - 1, Math.min(day, daysInUtcMonth(targetYear, month - 1)))
+      }
       break
   }
 
   const pad = (value: number): string => String(value).padStart(2, '0')
-  return `${end.getFullYear()}-${pad(end.getMonth() + 1)}-${pad(end.getDate())}`
+  return `${end.getUTCFullYear()}-${pad(end.getUTCMonth() + 1)}-${pad(end.getUTCDate())}`
 }

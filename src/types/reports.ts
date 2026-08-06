@@ -42,6 +42,7 @@ export interface ProfitReportResult {
   netProfit: number
   granularity: 'day' | 'month'
   buckets: ProfitReportBucket[]
+  hasEstimatedCostBasis: boolean
 }
 
 export interface SalesReportBucket {
@@ -68,7 +69,7 @@ export interface TopBottomProductRow {
   name: string
   category_name: string
   quantitySold: number // صافي الكمية المباعة بالفترة (المباع ناقص المرتجع)
-  revenue: number // صافي الإيراد بالفترة، قبل خصم الفاتورة
+  revenue: number // صافي إيراد السطر بعد توزيع خصم الفاتورة وطرح المرتجعات
   profit: number
 }
 

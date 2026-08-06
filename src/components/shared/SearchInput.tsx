@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { SearchIcon } from './icons'
 import './SearchInput.css'
 
 interface SearchInputProps {
@@ -16,7 +17,7 @@ export default function SearchInput({
   onChange,
   placeholder,
   debounceMs = 300
-}: SearchInputProps): JSX.Element {
+}: SearchInputProps): React.JSX.Element {
   const [localValue, setLocalValue] = useState(value)
 
   useEffect(() => {
@@ -29,15 +30,18 @@ export default function SearchInput({
   }, [localValue, debounceMs, onChange])
 
   return (
-    <input
-      type="text"
-      className="search-input"
-      value={localValue}
-      onChange={(e) => setLocalValue(e.target.value)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') onChange(localValue)
-      }}
-      placeholder={placeholder}
-    />
+    <div className="search-input-wrap">
+      <SearchIcon className="search-input__icon" />
+      <input
+        type="text"
+        className="search-input"
+        value={localValue}
+        onChange={(e) => setLocalValue(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') onChange(localValue)
+        }}
+        placeholder={placeholder}
+      />
+    </div>
   )
 }

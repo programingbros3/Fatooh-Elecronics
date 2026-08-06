@@ -44,7 +44,7 @@ export default function AddOperationModal({
   priceType,
   onClose,
   onAdded
-}: AddOperationModalProps): JSX.Element {
+}: AddOperationModalProps): React.JSX.Element {
   const [description, setDescription] = useState('')
   const [cost, setCost] = useState('')
   const [notes, setNotes] = useState('')

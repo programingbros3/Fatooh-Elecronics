@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import NewSale from '../Sales/components/NewSale'
 import NewMaintenanceRequest from '../Maintenance/components/NewMaintenanceRequest'
 import InvoicesTable from './components/InvoicesTable'
+import { usePersistedState } from '../../hooks/usePersistedState'
+import { useAuth } from '../../context/AuthContext'
 import './Invoices.css'
 
 type InvoicesView = 'list' | 'new-sale' | 'new-maintenance'
@@ -10,8 +12,14 @@ type InvoicesView = 'list' | 'new-sale' | 'new-maintenance'
 // ودفع فعلي) بجدول واحد. "+ إضافة فاتورة" بيفتح اختيار بين فاتورة بيع (نفس نموذج
 // المبيعات) أو فاتورة صيانة (نفس نموذج استلام جهاز بالصيانة) - نفس المكوّنات المستخدمة
 // بشاشتي المبيعات والصيانة، بدون تكرار منطق
-export default function Invoices(): JSX.Element {
-  const [view, setView] = useState<InvoicesView>('list')
+export default function Invoices(): React.JSX.Element {
+  const { user } = useAuth()
+  const [view, setView] = usePersistedState<InvoicesView>('invoices:view', 'list', {
+    namespace: `user:${user?.id ?? 'anonymous'}`,
+    version: 1,
+    validate: (value): value is InvoicesView =>
+      value === 'list' || value === 'new-sale' || value === 'new-maintenance'
+  })
   const [addMenuOpen, setAddMenuOpen] = useState(false)
   const [reloadToken, setReloadToken] = useState(0)
   const addMenuRef = useRef<HTMLDivElement>(null)

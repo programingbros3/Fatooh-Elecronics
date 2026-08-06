@@ -17,6 +17,15 @@
 //     يُسجَّل برسالة عربية دقيقة - المقصدان مستقلان.
 //  6) الاتجاه المعاكس: فشل النسخة المحلية نفسها بينما OneDrive متوفر - صفّان لا صف،
 //     رسالة عامة بلا نص تقني، وبلا ملف يتيم بمجلد النسخ.
+//  7) سياسة تنظيف النسخ القديمة (retention): تجاوز الحد بيحذف الملفات الأقدم فعليًا عن
+//     القرص لكل مقصد على حدة، بيصفّر file_path لصفوفها بـ backups_log بلا حذف الصفوف
+//     نفسها، وgetHistory ما بينكسر على صف مُنظَّف.
+//  8) مسارات مخصَّصة من شاشة الإعدادات (getBackupPathsConfig/setBackupDestinationDir/
+//     clearBackupDestinationDir): مجلد محلي مخصَّص يُستخدم مباشرة بلا مجلد فرعي، مجلد
+//     قرص سحابي مخصَّص كذلك، مجلد مخصَّص محذوف من القرص يُسجَّل فشلاً برسالة واضحة،
+//     والإرجاع للافتراضي يعيد السلوك القديم تمامًا.
+//  9) نسخة تلقائية تُطلَق فور إقفال جرد اليوم (dailyCash:closeDay) بمعزل تام عن
+//     hasSuccessfulAutoBackupToday - تصير حتى لو صارت نسخة تلقائية أصلاً اليوم.
 
 const path = require('path')
 const fs = require('fs')
@@ -314,11 +323,13 @@ async function run() {
   `)
   await waitFor(win, `location.hash.includes('dashboard')`, 'الدخول للوحة الرئيسية')
 
-  const backupButtonExists = await evaluate(win, `return !!document.querySelector('.sidebar__backup');`)
-  check('زر "نسخ احتياطي" موجود بالشريط الجانبي بكل الشاشات', backupButtonExists)
+  const settingsLinkExists = await evaluate(win, `
+    return !!window.__e2e.byText('الإعدادات', '.sidebar__link');
+  `)
+  check('بند "الإعدادات" موجود بالشريط الجانبي بكل الشاشات', settingsLinkExists)
 
-  await evaluate(win, `document.querySelector('.sidebar__backup').click(); return true;`)
-  await waitFor(win, `document.querySelector('.backup__run-btn')`, 'مودال النسخ الاحتياطي')
+  await evaluate(win, `window.__e2e.byText('الإعدادات', '.sidebar__link').click(); return true;`)
+  await waitFor(win, `document.querySelector('.backup__run-btn')`, 'شاشة الإعدادات - قسم النسخ الاحتياطي')
 
   const beforeManual = await evaluate(win, `
     return {
@@ -328,7 +339,7 @@ async function run() {
     };
   `)
   check(
-    'المودال بيعرض آخر نسخة ناجحة لكل مقصد وصفَّي النسخة التلقائية',
+    'شاشة الإعدادات بتعرض آخر نسخة ناجحة لكل مقصد وصفَّي النسخة التلقائية',
     beforeManual.rows === 2 && beforeManual.lastLocal !== '—' && beforeManual.lastOneDrive !== '—',
     JSON.stringify(beforeManual)
   )
@@ -455,13 +466,14 @@ async function run() {
     `${uiAfterFailure.lastLocal} / ${uiAfterFailure.lastOneDrive}`
   )
 
-  // رسالة الفشل أطول نص ممكن يظهر بالجدول - لازم تنقص بعمودها لا تمدّ المودال
+  // رسالة الفشل أطول نص ممكن يظهر بالجدول - لازم تنقص بحاوية التمرير الخاصة فيها
+  // (.backup__table-wrap) لا تمدّ عرض الصفحة كلها
   const overflow = await evaluate(win, `
-    const body = document.querySelector('.modal__body');
-    return { scrollWidth: body.scrollWidth, clientWidth: body.clientWidth };
+    const wrap = document.querySelector('.backup__table-wrap');
+    return { scrollWidth: wrap.scrollWidth, clientWidth: wrap.clientWidth };
   `)
   check(
-    'جدول السجل ما بيطلّع تمرير أفقي بالمودال حتى مع أطول رسالة فشل',
+    'جدول السجل ما بيطلّع تمرير أفقي للصفحة حتى مع أطول رسالة فشل',
     overflow.scrollWidth <= overflow.clientWidth + 1,
     `${overflow.scrollWidth} vs ${overflow.clientWidth}`
   )
@@ -551,6 +563,203 @@ async function run() {
     'ما في تشغيل خلّف مقصدًا بلا صف - كل تشغيل صفّان',
     runs.every((r) => r.c % 2 === 0),
     JSON.stringify(runs.map((r) => r.c))
+  )
+
+  // ================= 7) سياسة تنظيف النسخ القديمة (retention) =================
+  // FATOOH_BACKUP_RETENTION_COUNT بيُقرأ لحظة كل استدعاء (نفس نمط FATOOH_ONEDRIVE_DIR) -
+  // بضبطه 3 هون بدل الافتراضي 30 حتى نقدر نختبر التنظيف بتشغيلات قليلة لا 30 نسخة فعلية.
+  process.env.FATOOH_BACKUP_RETENTION_COUNT = '3'
+
+  const localSuccessesBeforePrune = db
+    .prepare("SELECT COUNT(*) c FROM backups_log WHERE location='local' AND status='success'")
+    .get().c
+  const totalRowsBeforePrune = db.prepare('SELECT COUNT(*) c FROM backups_log').get().c
+
+  // ثلاث نسخ يدوية إضافية ناجحة على المقصدين معًا - كافية لتجاوز الحد 3 بغض النظر عن
+  // عدد النسخ الناجحة السابقة لأي من المقصدين (كانت أصلاً 4 محلية قبل هذه النقطة)
+  for (let i = 0; i < 3; i += 1) {
+    await backup.runBackup(db, 'manual')
+    await sleep(120)
+  }
+
+  const localFilesAfterPrune = listBackupFiles(localBackupsDir)
+  const oneDriveFilesAfterPrune = listBackupFiles(oneDriveBackupsDir)
+  check(
+    'بعد تجاوز الحد: بالضبط retentionCount ملفات محلية متبقية على القرص',
+    localFilesAfterPrune.length === 3,
+    localFilesAfterPrune.join(',')
+  )
+  check(
+    'وبالضبط retentionCount ملفات OneDrive متبقية على القرص كمان (مقصد مستقل، نفس الحد)',
+    oneDriveFilesAfterPrune.length === 3,
+    oneDriveFilesAfterPrune.join(',')
+  )
+
+  const localWithFile = db
+    .prepare(
+      "SELECT COUNT(*) c FROM backups_log WHERE location='local' AND status='success' AND file_path IS NOT NULL"
+    )
+    .get().c
+  const localPruned = db
+    .prepare(
+      "SELECT COUNT(*) c FROM backups_log WHERE location='local' AND status='success' AND file_path IS NULL"
+    )
+    .get().c
+  check(
+    'صفوف backups_log للنجاحات المحلية المتبقية file_path فيها = 3 بالضبط',
+    localWithFile === 3,
+    localWithFile
+  )
+  check(
+    'وعلى الأقل صف واحد قديم انصفّر file_path فيه (انحذف ملفه لكن الصف نفسه بقي)',
+    localPruned >= 1,
+    `pruned=${localPruned}, successesBeforePrune=${localSuccessesBeforePrune}`
+  )
+
+  const totalRowsAfterPrune = db.prepare('SELECT COUNT(*) c FROM backups_log').get().c
+  check(
+    'التنظيف ما بيحذف أي صف من backups_log - العدد زاد بالضبط 6 (3 تشغيلات × مقصدين)، ما نقص',
+    totalRowsAfterPrune === totalRowsBeforePrune + 6,
+    `${totalRowsBeforePrune} -> ${totalRowsAfterPrune}`
+  )
+
+  const historyAfterPrune = await evaluate(win, `return await window.api.backup.getHistory(3);`)
+  check(
+    'backup:getHistory ما بينكسر على صف مُنظَّف (file_path=null) - بيرجعه عادي بلا خطأ',
+    historyAfterPrune.success === true &&
+      historyAfterPrune.data.entries.every((e) => e.status !== 'success' || 'file_path' in e)
+  )
+
+  // ================= 8) مسارات مخصَّصة من شاشة الإعدادات =================
+  // نرجع للحد الافتراضي (30) حتى ما يتدخل تنظيف retentionCount بفحوصات هذا القسم
+  delete process.env.FATOOH_BACKUP_RETENTION_COUNT
+
+  const defaultPathsConfig = await evaluate(win, `return await window.api.backup.getPathsConfig();`)
+  check(
+    'getPathsConfig الافتراضي: بلا مجلد مخصَّص، والمجلد المحلي الفعلي = userData/backups',
+    defaultPathsConfig.success === true &&
+      defaultPathsConfig.data.local.customDir === null &&
+      defaultPathsConfig.data.local.effectiveDir === localBackupsDir &&
+      defaultPathsConfig.data.onedrive.customDir === null,
+    JSON.stringify(defaultPathsConfig.data)
+  )
+
+  // ---- مجلد محلي مخصَّص: setBackupDestinationDir/clearBackupDestinationDir دوال صرفة
+  // (بلا dialog حقيقي) فتُختبر مباشرة من موديول backup.ts، بمعزل عن قناة chooseDestinationDir
+  // اللي بتفتح حوار نظام تشغيل فعلي ما بينقدر يُؤتمت هون
+  const customLocalDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fatooh-custom-local-'))
+  backup.setBackupDestinationDir(db, 'local', customLocalDir)
+
+  const customLocalConfig = await evaluate(win, `return await window.api.backup.getPathsConfig();`)
+  check(
+    'مجلد محلي مخصَّص محفوظ: getPathsConfig بيعكسه فورًا',
+    customLocalConfig.success === true &&
+      customLocalConfig.data.local.customDir === customLocalDir &&
+      customLocalConfig.data.local.effectiveDir === customLocalDir,
+    JSON.stringify(customLocalConfig.data.local)
+  )
+
+  const customLocalRun = await evaluate(win, `return await window.api.backup.runNow();`)
+  check(
+    'نسخة محلية بعد اختيار مجلد مخصَّص: تُكتب داخله *مباشرة* بلا مجلد فرعي إضافي',
+    customLocalRun.success === true &&
+      customLocalRun.data.local.status === 'success' &&
+      path.dirname(customLocalRun.data.local.filePath) === customLocalDir,
+    customLocalRun.data.local.filePath
+  )
+
+  // ---- مجلد محلي مخصَّص محذوف من القرص: فشل واضح بدل إعادة إنشاء مجلد فارغ بصمت ----
+  const missingLocalDir = path.join(os.tmpdir(), 'fatooh-local-does-not-exist-' + Date.now())
+  backup.setBackupDestinationDir(db, 'local', missingLocalDir)
+
+  const missingLocalConfig = await evaluate(win, `return await window.api.backup.getPathsConfig();`)
+  check(
+    'مجلد محلي مخصَّص غير موجود: getPathsConfig بيبلّغ unavailableReason واضح',
+    missingLocalConfig.success === true &&
+      missingLocalConfig.data.local.customDir === missingLocalDir &&
+      typeof missingLocalConfig.data.local.unavailableReason === 'string' &&
+      missingLocalConfig.data.local.unavailableReason.length > 0,
+    missingLocalConfig.data.local.unavailableReason
+  )
+
+  const missingLocalRun = await evaluate(win, `return await window.api.backup.runNow();`)
+  check(
+    'نسخة بمجلد محلي مخصَّص غير موجود: النسخة المحلية تفشل برسالة واضحة (لا تُنشئ مجلدًا بصمت)',
+    missingLocalRun.success === true &&
+      missingLocalRun.data.local.status === 'failed' &&
+      !fs.existsSync(missingLocalDir),
+    missingLocalRun.data.local.errorMessage
+  )
+
+  // ---- الإرجاع للافتراضي: resetDestinationDir بيمحي الإعداد المخصَّص بالكامل ----
+  backup.clearBackupDestinationDir(db, 'local')
+  const resetLocalConfig = await evaluate(win, `
+    return await window.api.backup.resetDestinationDir('local');
+  `)
+  check(
+    'resetDestinationDir محلي: يرجع customDir لـ null والمسار الفعلي للافتراضي',
+    resetLocalConfig.success === true &&
+      resetLocalConfig.data.local.customDir === null &&
+      resetLocalConfig.data.local.effectiveDir === localBackupsDir,
+    JSON.stringify(resetLocalConfig.data.local)
+  )
+
+  // ---- مجلد قرص سحابي مخصَّص: FATOOH_ONEDRIVE_DIR (تجاوز الاختبار) له أولوية أعلى من
+  // الإعداد اليدوي دومًا، فلازم نزيله مؤقتًا حتى يظهر أثر الإعداد اليدوي فعليًا ----
+  const savedOneDriveEnv = process.env.FATOOH_ONEDRIVE_DIR
+  delete process.env.FATOOH_ONEDRIVE_DIR
+
+  const customOneDriveDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fatooh-custom-drive-'))
+  backup.setBackupDestinationDir(db, 'onedrive', customOneDriveDir)
+
+  const customDriveRun = await evaluate(win, `return await window.api.backup.runNow();`)
+  check(
+    'مجلد قرص سحابي مخصَّص من الإعدادات: النسخة تُكتب بداخله مباشرة بلا مجلد فرعي ثابت',
+    customDriveRun.success === true &&
+      customDriveRun.data.onedrive.status === 'success' &&
+      path.dirname(customDriveRun.data.onedrive.filePath) === customOneDriveDir,
+    customDriveRun.data.onedrive.filePath
+  )
+
+  backup.clearBackupDestinationDir(db, 'onedrive')
+  process.env.FATOOH_ONEDRIVE_DIR = savedOneDriveEnv
+
+  // ================= 9) نسخة تلقائية عند إقفال جرد اليوم =================
+  check(
+    'قبل إقفال يوم الاختبار: أصلاً يوجد نسخة تلقائية ناجحة "اليوم" الحقيقي من اختبارات سابقة',
+    backup.hasSuccessfulAutoBackupToday(db) === true
+  )
+
+  const rowsBeforeClose = db.prepare('SELECT COUNT(*) c FROM backups_log').get().c
+
+  const closeDayResult = await evaluate(win, `
+    return await window.api.dailyCash.closeDay('2030-01-01', {
+      opening_cash: 0,
+      actual_cash: 0,
+      actual_visa: 0,
+      note: null
+    });
+  `)
+  check('إقفال جرد يوم تجريبي بلا فرق نجح', closeDayResult.success === true, JSON.stringify(closeDayResult))
+
+  // النسخة تُطلَق بلا await من داخل الـ handler (fire-and-forget) - ننتظرها هون بانتظار فعّال
+  let rowsAfterClose = rowsBeforeClose
+  for (let i = 0; i < 30 && rowsAfterClose <= rowsBeforeClose; i += 1) {
+    await sleep(200)
+    rowsAfterClose = db.prepare('SELECT COUNT(*) c FROM backups_log').get().c
+  }
+  check(
+    'إقفال جرد اليوم أطلق نسخة احتياطية تلقائية إضافية (صفّان: محلي + سحابي) رغم وجود نسخة تلقائية سابقة "اليوم" - hasSuccessfulAutoBackupToday لا يقيّدها',
+    rowsAfterClose === rowsBeforeClose + 2,
+    `${rowsBeforeClose} -> ${rowsAfterClose}`
+  )
+
+  const closeDayBackupRows = db.prepare('SELECT * FROM backups_log ORDER BY id DESC LIMIT 2').all().reverse()
+  check(
+    'صفّا النسخة الناتجة عن الإقفال من نوع auto وناجحان بالمقصدين',
+    closeDayBackupRows.length === 2 &&
+      closeDayBackupRows.every((r) => r.backup_type === 'auto' && r.status === 'success'),
+    JSON.stringify(closeDayBackupRows.map((r) => [r.backup_type, r.location, r.status]))
   )
 
   // ---- لقطة شاشة كدليل بصري على المودال ----

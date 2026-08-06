@@ -15,9 +15,9 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 14px;
+  padding: 14px 16px;
   background-color: var(--color-surface-alt);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
 }
 
 .invoice-details__meta-row {
@@ -32,14 +32,14 @@
 .invoice-details__meta-row--total {
   padding-top: 8px;
   border-top: 1px solid var(--color-border);
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--color-primary);
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--color-text);
 }
 
 .invoice-details__section-title {
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 800;
   color: var(--color-text);
 }
 
@@ -53,9 +53,9 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 12px 14px;
+  padding: 13px 15px;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
 }
 
 .invoice-details__line-head {
@@ -73,7 +73,8 @@
 
 .invoice-details__line-total {
   font-size: 14px;
-  color: var(--color-primary);
+  font-weight: 700;
+  color: var(--color-text);
 }
 
 .invoice-details__line-meta {
@@ -86,7 +87,7 @@
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  padding: 8px 10px;
+  padding: 9px 11px;
   background-color: var(--color-surface-alt);
   border-radius: var(--radius-sm);
 }
@@ -117,7 +118,7 @@
 .invoice-details__line-return input {
   width: 80px;
   padding: 6px 10px;
-  border: 1px solid var(--color-border);
+  border: 1.5px solid var(--color-input-border);
   border-radius: var(--radius-sm);
   background-color: var(--color-surface);
   color: var(--color-text);
@@ -158,7 +159,7 @@
 }
 
 .invoice-details__submit-error {
-  background-color: color-mix(in srgb, var(--color-danger) 8%, transparent);
+  background-color: var(--color-danger-soft);
   border: 1px solid var(--color-danger);
   color: var(--color-danger);
   font-size: 13px;
@@ -178,23 +179,43 @@
   padding: 10px 20px;
   background-color: transparent;
   color: var(--color-text-muted);
-  border: 1px solid var(--color-border);
+  border: 1.5px solid var(--color-border);
   border-radius: var(--radius-sm);
   font-size: 14px;
+  font-weight: 700;
 }
 
 .invoice-details__close:hover {
   background-color: var(--color-surface-alt);
 }
 
+.invoice-details__print-btn {
+  padding: 10px 24px;
+  background-color: transparent;
+  color: var(--color-accent);
+  border: 1.5px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.invoice-details__print-btn:hover:not(:disabled) {
+  background-color: var(--color-accent);
+  color: #ffffff;
+}
+
+.invoice-details__print-btn:disabled {
+  opacity: 0.7;
+}
+
 .invoice-details__return-btn {
   padding: 10px 24px;
   background-color: var(--color-danger);
-  color: var(--color-surface);
+  color: #ffffff;
   border: none;
   border-radius: var(--radius-sm);
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 800;
 }
 
 .invoice-details__return-btn:hover:not(:disabled) {

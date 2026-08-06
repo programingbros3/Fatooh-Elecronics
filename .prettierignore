@@ -1,0 +1,9 @@
+node_modules
+out
+dist
+release
+package-lock.json
+*.db
+*.patch
+project summery.md
+APP_AUDIT_REPORT.md

@@ -25,6 +25,8 @@ export interface ItemFilters {
   categoryId?: number
   search?: string
   status?: ItemStatus
+  limit?: number
+  offset?: number
 }
 
 export interface CreateItemData {

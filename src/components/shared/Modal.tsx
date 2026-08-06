@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import './Modal.css'
 
@@ -18,16 +18,48 @@ export default function Modal({
   title,
   children,
   size = 'md'
-}: ModalProps): JSX.Element | null {
+}: ModalProps): React.JSX.Element | null {
+  const titleId = useId()
+  const dialogRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!isOpen) return
 
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const appRoot = document.getElementById('root')
+    if (appRoot) appRoot.inert = true
+
+    const focusableSelector =
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    requestAnimationFrame(() => {
+      dialogRef.current?.querySelector<HTMLElement>(focusableSelector)?.focus()
+    })
+
     const handleKeyDown = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') onClose()
+      if (e.key !== 'Tab' || !dialogRef.current) return
+      const focusable = [...dialogRef.current.querySelectorAll<HTMLElement>(focusableSelector)]
+      if (focusable.length === 0) {
+        e.preventDefault()
+        dialogRef.current.focus()
+        return
+      }
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault()
+        first.focus()
+      }
     }
 
     document.addEventListener('keydown', handleKeyDown)
-    return () => document.removeEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown)
+      if (appRoot) appRoot.inert = false
+      previouslyFocused?.focus()
+    }
   }, [isOpen, onClose])
 
   if (!isOpen) return null
@@ -39,9 +71,16 @@ export default function Modal({
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className={`modal modal--${size}`}>
+      <div
+        ref={dialogRef}
+        className={`modal modal--${size}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+      >
         <div className="modal__header">
-          <h2 className="modal__title">{title}</h2>
+          <h2 className="modal__title" id={titleId}>{title}</h2>
           <button className="modal__close" onClick={onClose} aria-label="إغلاق">
             ×
           </button>

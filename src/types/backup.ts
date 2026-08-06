@@ -38,3 +38,22 @@ export interface BackupRunResult {
   onedrive: BackupAttemptResult
   history: BackupHistory
 }
+
+// حالة مسار وجهة واحدة كما تُعرض بشاشة الإعدادات - راجع BackupDestinationPathInfo
+// بـ electron/main/backup.ts لشرح كل حقل
+export interface BackupDestinationPathInfo {
+  customDir: string | null
+  effectiveDir: string | null
+  unavailableReason: string | null
+}
+
+export interface BackupPathsConfig {
+  local: BackupDestinationPathInfo
+  onedrive: BackupDestinationPathInfo
+}
+
+// نتيجة حوار اختيار ملف (تصدير/استيراد) - canceled: true لو المستخدم أغلق الحوار بلا اختيار
+export interface FilePickerResult {
+  canceled: boolean
+  filePath: string | null
+}

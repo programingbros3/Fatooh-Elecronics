@@ -1,6 +1,5 @@
-// مرجع موحّد لحساب حالة الضمان والمدة المتبقية منه - يُستخدم بأي مكان
-// بيعرض عداد ضمان (شاشة المبيعات وشاشة الصيانة) بدل ما كل شاشة تحسبها لحالها.
 import type { Warranty, WarrantyUnit } from '../types/shared'
+import { businessDateForDisplay } from './format'
 
 const MS_PER_DAY = 1000 * 60 * 60 * 24
 
@@ -20,37 +19,10 @@ const UNIT_LABELS: Record<WarrantyUnit, PluralForms> = {
   year: { one: 'سنة', two: 'سنتين', few: 'سنوات', many: 'عامًا' }
 }
 
-// تفكيك يدوي لسلاسل "YYYY-MM-DD" كتوقيت محلي (نفس منطق src/utils/format.ts)
-// لتفادي انزياح اليوم بالمناطق الزمنية السالبة عن UTC
-function parseIsoDate(date: string): Date {
-  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date)
-  if (dateOnlyMatch) {
-    const [, year, month, day] = dateOnlyMatch
-    return new Date(Number(year), Number(month) - 1, Number(day))
-  }
-  return new Date(date)
-}
-
-function getWarrantyEndDate(warranty: Warranty): Date {
-  const start = parseIsoDate(warranty.startDate)
-  const end = new Date(start)
-
-  switch (warranty.durationUnit) {
-    case 'day':
-      end.setDate(end.getDate() + warranty.durationValue)
-      break
-    case 'week':
-      end.setDate(end.getDate() + warranty.durationValue * 7)
-      break
-    case 'month':
-      end.setMonth(end.getMonth() + warranty.durationValue)
-      break
-    case 'year':
-      end.setFullYear(end.getFullYear() + warranty.durationValue)
-      break
-  }
-
-  return end
+function calendarDayNumber(value: string): number {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  if (!match) return Number.NaN
+  return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) / MS_PER_DAY
 }
 
 function pluralize(count: number, forms: PluralForms): string {
@@ -60,8 +32,6 @@ function pluralize(count: number, forms: PluralForms): string {
   return `${count} ${forms.many}`
 }
 
-// أكبر وحدة زمنية مناسبة لعرض المدة المتبقية (يوم/أسبوع/شهر/سنة)
-// بدون ربطها بالضرورة بوحدة الضمان الأصلية، فمثلًا ضمان سنة ممكن يتبقى منه أسبوع بس
 function pickDisplayUnit(daysRemaining: number): WarrantyUnit {
   if (daysRemaining >= UNIT_DAYS.year) return 'year'
   if (daysRemaining >= UNIT_DAYS.month) return 'month'
@@ -69,21 +39,25 @@ function pickDisplayUnit(daysRemaining: number): WarrantyUnit {
   return 'day'
 }
 
-export function getWarrantyStatus(warranty: Warranty): 'active' | 'expired' {
-  return getWarrantyEndDate(warranty).getTime() > Date.now() ? 'active' : 'expired'
+function remainingCalendarDays(warranty: Warranty, now: Date): number {
+  return calendarDayNumber(warranty.endDate) - calendarDayNumber(businessDateForDisplay(now))
 }
 
-export function getWarrantyRemaining(warranty: Warranty): string {
-  const endDate = getWarrantyEndDate(warranty)
-  const msRemaining = endDate.getTime() - Date.now()
+// الضمان ساري طوال يوم end_date في منطقة المتجر، ولا يعاد حساب النهاية في الواجهة.
+export function getWarrantyStatus(
+  warranty: Warranty,
+  now: Date = new Date()
+): 'active' | 'expired' {
+  const remaining = remainingCalendarDays(warranty, now)
+  return Number.isFinite(remaining) && remaining >= 0 ? 'active' : 'expired'
+}
 
-  if (msRemaining <= 0) return 'منتهي'
-
-  const daysRemaining = Math.ceil(msRemaining / MS_PER_DAY)
-  if (daysRemaining < 1) return 'ينتهي اليوم'
+export function getWarrantyRemaining(warranty: Warranty, now: Date = new Date()): string {
+  const daysRemaining = remainingCalendarDays(warranty, now)
+  if (!Number.isFinite(daysRemaining) || daysRemaining < 0) return 'منتهي'
+  if (daysRemaining === 0) return 'ينتهي اليوم'
 
   const unit = pickDisplayUnit(daysRemaining)
   const count = Math.max(1, Math.round(daysRemaining / UNIT_DAYS[unit]))
-
   return `باقي ${pluralize(count, UNIT_LABELS[unit])}`
 }

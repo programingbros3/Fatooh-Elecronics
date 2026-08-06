@@ -29,7 +29,7 @@ export default function DeliverRequestModal({
   operationsTotal,
   onClose,
   onDelivered
-}: DeliverRequestModalProps): JSX.Element {
+}: DeliverRequestModalProps): React.JSX.Element {
   const [finalAmount, setFinalAmount] = useState('')
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash')
   const [hasWarranty, setHasWarranty] = useState(false)
@@ -51,9 +51,7 @@ export default function DeliverRequestModal({
     setDurationUnit('month')
     setConfirmOpen(false)
     setSubmitError(null)
-    // القيمة المقترحة تُقرأ مرة وحدة وقت فتح المودال فقط (isOpen لحاله بالاعتماديات)،
-    // حتى ما تدوس على مبلغ كتبه المستخدم لو تغيّرت التفاصيل ورا الخلفية
-  }, [isOpen])
+  }, [isOpen, suggestedAmount])
 
   function validate(): string | null {
     if (!request) return null

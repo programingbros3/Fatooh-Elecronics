@@ -9,6 +9,7 @@ import { useToast } from '../../../context/ToastContext'
 import { unwrapOrThrow } from '../../../utils/ipcResult'
 import { formatCurrency, formatDate, formatDateTime, formatQuantity } from '../../../utils/format'
 import { getWarrantyStatus, getWarrantyRemaining } from '../../../utils/warranty'
+import { printHtml } from '../../../utils/print'
 import {
   STATUS_LABEL,
   STATUS_VARIANT,
@@ -17,6 +18,15 @@ import {
   PAYMENT_METHOD_LABEL
 } from '../status'
 import './MaintenanceRequestDetailsModal.css'
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
 
 interface MaintenanceRequestDetailsModalProps {
   // null = المودال مسكّر
@@ -31,7 +41,7 @@ export default function MaintenanceRequestDetailsModal({
   requestId,
   onClose,
   onChanged
-}: MaintenanceRequestDetailsModalProps): JSX.Element {
+}: MaintenanceRequestDetailsModalProps): React.JSX.Element {
   const { showSuccess, showError } = useToast()
   const [details, setDetails] = useState<MaintenanceRequestDetails | null>(null)
   const [loading, setLoading] = useState(false)
@@ -39,6 +49,7 @@ export default function MaintenanceRequestDetailsModal({
   const [operationModalOpen, setOperationModalOpen] = useState(false)
   const [deliverModalOpen, setDeliverModalOpen] = useState(false)
   const [statusSaving, setStatusSaving] = useState(false)
+  const [printing, setPrinting] = useState(false)
 
   useEffect(() => {
     if (requestId === null) return
@@ -102,6 +113,92 @@ export default function MaintenanceRequestDetailsModal({
     setDetails(updated)
     onChanged()
     showSuccess('تم تسليم الجهاز وتسجيل المبلغ')
+  }
+
+  async function handlePrint(): Promise<void> {
+    if (!details || !request) return
+    setPrinting(true)
+    try {
+      const operationsHtml =
+        details.operations.length === 0
+          ? '<p>ما في عمليات مسجّلة على الطلب</p>'
+          : `
+          <table border="1" cellspacing="0" cellpadding="6" style="width: 100%; border-collapse: collapse; font-size: 13px;">
+            <thead><tr><th>الوصف</th><th>التاريخ</th><th>القطعة</th><th>السعر</th></tr></thead>
+            <tbody>
+              ${details.operations
+                .map(
+                  (operation) => `
+                <tr>
+                  <td>${escapeHtml(operation.description)}</td>
+                  <td>${formatDateTime(operation.created_at)}</td>
+                  <td>${
+                    operation.item_name
+                      ? `${escapeHtml(operation.item_name)} × ${formatQuantity(operation.linked_item_quantity ?? 0)}`
+                      : '—'
+                  }</td>
+                  <td>${formatCurrency(operation.price)}</td>
+                </tr>`
+                )
+                .join('')}
+            </tbody>
+          </table>
+          <p style="text-align: left; font-weight: bold; margin-top: 8px;">
+            مجموع العمليات: ${formatCurrency(operationsTotal)}
+          </p>`
+
+      const warrantyHtml = details.warranty
+        ? `
+          <h2 style="font-size: 15px; margin: 20px 0 8px;">الضمان</h2>
+          <p>
+            ${getWarrantyStatus(toWarranty(details.warranty)) === 'active' ? 'ضمان ساري' : 'ضمان منتهي'}
+            &nbsp;·&nbsp; ${getWarrantyRemaining(toWarranty(details.warranty))}
+            &nbsp;·&nbsp; ${formatDate(details.warranty.start_date)} — ${formatDate(details.warranty.end_date)}
+          </p>`
+        : ''
+
+      const html = `
+        <html dir="rtl" lang="ar">
+        <head><meta charset="utf-8" /><title>طلب-صيانة-${escapeHtml(request.device_name)}</title></head>
+        <body style="font-family: sans-serif; padding: 24px; color: #1e293b;">
+          <h1 style="font-size: 20px; margin-bottom: 4px;">طلب صيانة - ${escapeHtml(request.device_name)}</h1>
+          <p style="color: #64748b;">
+            الزبون: ${escapeHtml(request.customer_name ?? 'غير معروف')} &nbsp;·&nbsp;
+            الهاتف: ${escapeHtml(request.customer_phone ?? '—')} &nbsp;·&nbsp;
+            تاريخ الاستلام: ${formatDateTime(request.received_at)}
+          </p>
+          <p>
+            الحالة: ${STATUS_LABEL[request.status]} &nbsp;·&nbsp;
+            نوع السعر: ${PRICE_TYPE_LABEL[request.price_type]} &nbsp;·&nbsp;
+            الحد الأدنى للسعر: ${formatCurrency(request.min_price)}
+          </p>
+          ${
+            isDelivered
+              ? `<p>
+                  تاريخ التسليم: ${request.delivered_at ? formatDateTime(request.delivered_at) : '—'} &nbsp;·&nbsp;
+                  طريقة الدفع: ${request.payment_method ? PAYMENT_METHOD_LABEL[request.payment_method] : '—'} &nbsp;·&nbsp;
+                  <strong>المبلغ المدفوع: ${formatCurrency(request.total_amount)}</strong>
+                </p>`
+              : ''
+          }
+          ${
+            request.issue_description
+              ? `<h2 style="font-size: 15px; margin: 20px 0 8px;">وصف العطل</h2><p>${escapeHtml(request.issue_description)}</p>`
+              : ''
+          }
+          <h2 style="font-size: 15px; margin: 20px 0 8px;">سجل العمليات</h2>
+          ${operationsHtml}
+          ${warrantyHtml}
+        </body>
+        </html>
+      `
+
+      await printHtml(html)
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'تعذّر فتح الطباعة')
+    } finally {
+      setPrinting(false)
+    }
   }
 
   return (
@@ -275,6 +372,15 @@ export default function MaintenanceRequestDetailsModal({
                 إغلاق
               </button>
 
+              <button
+                type="button"
+                className="request-details__print-btn"
+                onClick={handlePrint}
+                disabled={printing}
+              >
+                {printing ? 'جارٍ الطباعة...' : 'طباعة'}
+              </button>
+
               {!isDelivered && (
                 <>
                   <button
@@ -283,6 +389,18 @@ export default function MaintenanceRequestDetailsModal({
                     onClick={() => setOperationModalOpen(true)}
                   >
                     إضافة عملية
+                  </button>
+                  <button
+                    type="button"
+                    className="request-details__ready-btn"
+                    onClick={() => handleStatusChange('repaired')}
+                    disabled={statusSaving || request.status === 'repaired'}
+                  >
+                    {statusSaving
+                      ? 'جارٍ تغيير الحالة...'
+                      : request.status === 'repaired'
+                        ? 'جاهز للتسليم ✓'
+                        : 'جاهز للتسليم'}
                   </button>
                   <button
                     type="button"

@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { CreateMaintenanceRequestData } from '../../../types/maintenance'
 import type { PriceType } from '../../../types/shared'
-import { useAuth } from '../../../context/AuthContext'
 import { useToast } from '../../../context/ToastContext'
+import { usePersistedState } from '../../../hooks/usePersistedState'
+import { useAuth } from '../../../context/AuthContext'
 import { unwrapOrThrow } from '../../../utils/ipcResult'
 import { PRICE_TYPE_LABEL } from '../status'
 import './NewMaintenanceRequest.css'
@@ -16,15 +17,60 @@ interface NewMaintenanceRequestProps {
 // السجل الموحّد بينكتب فقط لحظة "تم التسليم".
 export default function NewMaintenanceRequest({
   onRequestCreated
-}: NewMaintenanceRequestProps): JSX.Element {
+}: NewMaintenanceRequestProps): React.JSX.Element {
   const { user } = useAuth()
   const { showSuccess } = useToast()
-  const [customerName, setCustomerName] = useState('')
-  const [customerPhone, setCustomerPhone] = useState('')
-  const [deviceName, setDeviceName] = useState('')
-  const [issueDescription, setIssueDescription] = useState('')
-  const [minPrice, setMinPrice] = useState('')
-  const [priceType, setPriceType] = useState<PriceType>('retail')
+  const draftPersistence = useMemo(
+    () => ({
+      namespace: `user:${user?.id ?? 'anonymous'}`,
+      expiresInMs: 24 * 60 * 60 * 1000,
+      clearOnLogout: true,
+      version: 1
+    }),
+    [user?.id]
+  )
+  // نموذج استلام الجهاز محفوظ بـ localStorage حتى ما ينمسح لو المستخدم بدّل شاشة/تبويب
+  // قبل ما يخلّص - resetForm() هو يلي بيمسحه فعليًا بعد نجاح العملية أو ضغطة "تفريغ"
+  const [customerName, setCustomerName] = usePersistedState(
+    'maintenance:newRequest:customerName',
+    '',
+    {
+      ...draftPersistence,
+      validate: (value): value is string => typeof value === 'string' && value.length <= 200
+    }
+  )
+  const [customerPhone, setCustomerPhone] = usePersistedState(
+    'maintenance:newRequest:customerPhone',
+    '',
+    {
+      ...draftPersistence,
+      validate: (value): value is string => typeof value === 'string' && value.length <= 200
+    }
+  )
+  const [deviceName, setDeviceName] = usePersistedState('maintenance:newRequest:deviceName', '', {
+    ...draftPersistence,
+    validate: (value): value is string => typeof value === 'string' && value.length <= 500
+  })
+  const [issueDescription, setIssueDescription] = usePersistedState(
+    'maintenance:newRequest:issueDescription',
+    '',
+    {
+      ...draftPersistence,
+      validate: (value): value is string => typeof value === 'string' && value.length <= 4_000
+    }
+  )
+  const [minPrice, setMinPrice] = usePersistedState('maintenance:newRequest:minPrice', '', {
+    ...draftPersistence,
+    validate: (value): value is string => typeof value === 'string' && value.length <= 32
+  })
+  const [priceType, setPriceType] = usePersistedState<PriceType>(
+    'maintenance:newRequest:priceType',
+    'retail',
+    {
+      ...draftPersistence,
+      validate: (value): value is PriceType => value === 'retail' || value === 'wholesale'
+    }
+  )
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -71,7 +117,6 @@ export default function NewMaintenanceRequest({
       issue_description: issueDescription.trim() || null,
       min_price: minPrice.trim() === '' ? 0 : Number(minPrice),
       price_type: priceType,
-      created_by: user?.id
     }
 
     setSaving(true)
@@ -96,6 +141,7 @@ export default function NewMaintenanceRequest({
             id="request-customer-name"
             type="text"
             value={customerName}
+            maxLength={200}
             onChange={(e) => setCustomerName(e.target.value)}
             placeholder="اختياري"
           />
@@ -107,6 +153,7 @@ export default function NewMaintenanceRequest({
             id="request-customer-phone"
             type="text"
             value={customerPhone}
+            maxLength={200}
             onChange={(e) => setCustomerPhone(e.target.value)}
             placeholder="اختياري"
           />
@@ -118,6 +165,7 @@ export default function NewMaintenanceRequest({
             id="request-device-name"
             type="text"
             value={deviceName}
+            maxLength={500}
             onChange={(e) => setDeviceName(e.target.value)}
             placeholder="مثال: لابتوب Dell 5520"
             autoFocus
@@ -171,6 +219,7 @@ export default function NewMaintenanceRequest({
             id="request-issue"
             rows={3}
             value={issueDescription}
+            maxLength={4000}
             onChange={(e) => setIssueDescription(e.target.value)}
             placeholder="مثال: ما بيشحن، وبيطفي فجأة"
           />

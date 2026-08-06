@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcResult } from '../main/ipc/types'
 import type { LoginResult } from '../main/ipc/auth.ipc'
-import type { Transaction, TransactionType, TransactionPaymentMethod } from '../main/ipc/transactions.ipc'
+import type { Transaction } from '../main/ipc/transactions.ipc'
 import type { Category, Item, ItemFilters, CreateItemData, UpdateItemData } from '../main/ipc/inventory.ipc'
 import type {
   Invoice,
@@ -42,7 +42,9 @@ import type {
   DailyCashMovement,
   DailyCashSummary,
   CreateWithdrawalData,
-  CloseDailyCashData
+  OpenDailyCashData,
+  CloseDailyCashData,
+  UpdateClosedDailyCashData
 } from '../main/ipc/dailyCash.ipc'
 import type {
   BackupType,
@@ -51,15 +53,21 @@ import type {
   BackupLogEntry,
   BackupAttemptResult,
   BackupHistory,
-  BackupRunResult
+  BackupRunResult,
+  BackupPathsConfig
 } from '../main/backup'
+import type { FilePickerResult } from '../main/ipc/backup.ipc'
+import type { UnifiedInvoiceFilters, UnifiedInvoicesResult } from '../main/ipc/invoices.ipc'
 
 // واجهة آمنة محدودة تُعرض للـ Renderer فقط - كل قناة IPC جديدة لازم تُضاف هون بشكل صريح
 // كل استدعاء بيرجع IpcResult<T> موحّد - راجع electron/main/ipc/helpers.ts
 const api = {
   auth: {
     login: (password: string): Promise<IpcResult<LoginResult>> =>
-      ipcRenderer.invoke('auth:login', { password })
+      ipcRenderer.invoke('auth:login', { password }),
+    logout: (): Promise<IpcResult<void>> => ipcRenderer.invoke('auth:logout'),
+    changePassword: (newPassword: string): Promise<IpcResult<void>> =>
+      ipcRenderer.invoke('auth:changePassword', newPassword)
   },
   settings: {
     get: (key: string): Promise<IpcResult<string | null>> => ipcRenderer.invoke('settings:get', key),
@@ -67,13 +75,6 @@ const api = {
       ipcRenderer.invoke('settings:set', key, value)
   },
   transactions: {
-    record: (
-      type: TransactionType,
-      amount: number,
-      paymentMethod: TransactionPaymentMethod,
-      referenceId: number | null
-    ): Promise<IpcResult<void>> =>
-      ipcRenderer.invoke('transactions:record', type, amount, paymentMethod, referenceId),
     getByDateRange: (from: string, to: string): Promise<IpcResult<Transaction[]>> =>
       ipcRenderer.invoke('transactions:getByDateRange', from, to)
   },
@@ -88,8 +89,12 @@ const api = {
       ipcRenderer.invoke('inventory:deleteCategory', id),
     getItems: (filters?: ItemFilters): Promise<IpcResult<Item[]>> =>
       ipcRenderer.invoke('inventory:getItems', filters),
+    getItemsCount: (filters?: ItemFilters): Promise<IpcResult<number>> =>
+      ipcRenderer.invoke('inventory:getItemsCount', filters),
     getItemByBarcode: (barcode: string): Promise<IpcResult<Item | null>> =>
       ipcRenderer.invoke('inventory:getItemByBarcode', barcode),
+    getItemsByIds: (ids: number[]): Promise<IpcResult<Item[]>> =>
+      ipcRenderer.invoke('inventory:getItemsByIds', ids),
     createItem: (data: CreateItemData): Promise<IpcResult<Item>> =>
       ipcRenderer.invoke('inventory:createItem', data),
     updateItem: (id: number, data: UpdateItemData): Promise<IpcResult<Item>> =>
@@ -104,14 +109,12 @@ const api = {
       ipcRenderer.invoke('sales:createInvoice', data),
     getInvoices: (filters?: InvoiceFilters): Promise<IpcResult<Invoice[]>> =>
       ipcRenderer.invoke('sales:getInvoices', filters),
+    getInvoicesCount: (filters?: InvoiceFilters): Promise<IpcResult<number>> =>
+      ipcRenderer.invoke('sales:getInvoicesCount', filters),
     getInvoiceById: (id: number): Promise<IpcResult<InvoiceDetails>> =>
       ipcRenderer.invoke('sales:getInvoiceById', id),
-    createReturn: (
-      invoiceId: number,
-      items: CreateReturnItemData[],
-      createdBy?: number
-    ): Promise<IpcResult<InvoiceDetails>> =>
-      ipcRenderer.invoke('sales:createReturn', invoiceId, items, createdBy)
+    createReturn: (invoiceId: number, items: CreateReturnItemData[]): Promise<IpcResult<InvoiceDetails>> =>
+      ipcRenderer.invoke('sales:createReturn', invoiceId, items)
   },
   maintenance: {
     createRequest: (
@@ -120,6 +123,8 @@ const api = {
       ipcRenderer.invoke('maintenance:createRequest', data),
     getRequests: (filters?: MaintenanceFilters): Promise<IpcResult<MaintenanceRequest[]>> =>
       ipcRenderer.invoke('maintenance:getRequests', filters),
+    getRequestsCount: (filters?: MaintenanceFilters): Promise<IpcResult<number>> =>
+      ipcRenderer.invoke('maintenance:getRequestsCount', filters),
     getRequestById: (id: number): Promise<IpcResult<MaintenanceRequestDetails>> =>
       ipcRenderer.invoke('maintenance:getRequestById', id),
     addOperation: (
@@ -137,6 +142,10 @@ const api = {
       data: DeliverMaintenanceData
     ): Promise<IpcResult<MaintenanceRequestDetails>> =>
       ipcRenderer.invoke('maintenance:markDelivered', requestId, data)
+  },
+  invoices: {
+    getUnified: (filters: UnifiedInvoiceFilters): Promise<IpcResult<UnifiedInvoicesResult>> =>
+      ipcRenderer.invoke('invoices:getUnified', filters)
   },
   reports: {
     getInventoryStatus: (
@@ -163,6 +172,12 @@ const api = {
   dailyCash: {
     getSummary: (date: string): Promise<IpcResult<DailyCashSummary>> =>
       ipcRenderer.invoke('dailyCash:getSummary', date),
+    getActiveSummary: (): Promise<IpcResult<DailyCashSummary | null>> =>
+      ipcRenderer.invoke('dailyCash:getActiveSummary'),
+    getLatestSummary: (): Promise<IpcResult<DailyCashSummary | null>> =>
+      ipcRenderer.invoke('dailyCash:getLatestSummary'),
+    openDay: (date: string, data: OpenDailyCashData): Promise<IpcResult<DailyCashSummary>> =>
+      ipcRenderer.invoke('dailyCash:openDay', date, data),
     setOpeningCash: (date: string, openingCash: number): Promise<IpcResult<DailyCashSummary>> =>
       ipcRenderer.invoke('dailyCash:setOpeningCash', date, openingCash),
     addWithdrawal: (
@@ -170,13 +185,43 @@ const api = {
       data: CreateWithdrawalData
     ): Promise<IpcResult<DailyCashSummary>> =>
       ipcRenderer.invoke('dailyCash:addWithdrawal', date, data),
+    voidWithdrawal: (
+      date: string,
+      withdrawalId: number,
+      reason: string
+    ): Promise<IpcResult<DailyCashSummary>> =>
+      ipcRenderer.invoke('dailyCash:voidWithdrawal', date, withdrawalId, reason),
     closeDay: (date: string, data: CloseDailyCashData): Promise<IpcResult<DailyCashSummary>> =>
-      ipcRenderer.invoke('dailyCash:closeDay', date, data)
+      ipcRenderer.invoke('dailyCash:closeDay', date, data),
+    updateClosedDay: (
+      date: string,
+      data: UpdateClosedDailyCashData
+    ): Promise<IpcResult<DailyCashSummary>> =>
+      ipcRenderer.invoke('dailyCash:updateClosedDay', date, data)
   },
   backup: {
     runNow: (): Promise<IpcResult<BackupRunResult>> => ipcRenderer.invoke('backup:runNow'),
     getHistory: (limit?: number): Promise<IpcResult<BackupHistory>> =>
-      ipcRenderer.invoke('backup:getHistory', limit)
+      ipcRenderer.invoke('backup:getHistory', limit),
+    getPathsConfig: (): Promise<IpcResult<BackupPathsConfig>> =>
+      ipcRenderer.invoke('backup:getPathsConfig'),
+    chooseDestinationDir: (destination: BackupDestination): Promise<IpcResult<BackupPathsConfig>> =>
+      ipcRenderer.invoke('backup:chooseDestinationDir', destination),
+    resetDestinationDir: (destination: BackupDestination): Promise<IpcResult<BackupPathsConfig>> =>
+      ipcRenderer.invoke('backup:resetDestinationDir', destination),
+    exportToFile: (): Promise<IpcResult<FilePickerResult>> =>
+      ipcRenderer.invoke('backup:exportToFile'),
+    importFromFile: (): Promise<IpcResult<FilePickerResult>> =>
+      ipcRenderer.invoke('backup:importFromFile')
+  },
+  print: {
+    html: (htmlContent: string): Promise<IpcResult<void>> =>
+      ipcRenderer.invoke('print:html', htmlContent)
+  },
+  diagnostics: {
+    openFolder: (): Promise<IpcResult<void>> => ipcRenderer.invoke('diagnostics:openFolder'),
+    reportRendererError: (summary: string): Promise<IpcResult<void>> =>
+      ipcRenderer.invoke('diagnostics:reportRendererError', summary)
   }
 }
 
@@ -220,7 +265,11 @@ export type {
   BackupLogEntry,
   BackupAttemptResult,
   BackupHistory,
-  BackupRunResult
+  BackupRunResult,
+  BackupPathsConfig,
+  FilePickerResult,
+  UnifiedInvoiceFilters,
+  UnifiedInvoicesResult
 }
 
 export type Api = typeof api

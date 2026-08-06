@@ -1,7 +1,21 @@
 # Project Summary
 
 ## Overview
-This project is an Electron + React application written in TypeScript. It is a desktop management system for an electronics shop, with authentication, settings storage, and a sidebar navigation layout. The UI uses React Router for page navigation and Electron IPC for secure communication between the renderer and main processes.
+This project is a local-first Electron + React + TypeScript desktop management system for an electronics shop. The current application includes password authentication, a dashboard, inventory and category management, sales and returns, maintenance intake and delivery, a unified invoices screen, five reports with PDF/Excel export, manually opened daily-cash sessions, backup/restore, printing, settings, and light/dark themes. Data is stored in a local SQLite database through typed Electron IPC; the renderer has no direct Node or database access.
+
+> **Current-state note (2026-08-06):** this file grew chronologically while the app was being built. The sections below now include the latest features, but the authoritative risk and quality review is [`APP_AUDIT_REPORT.md`](./APP_AUDIT_REPORT.md). Where an old test count or historical design note conflicts with the current-state sections, the current implementation and the audit report take precedence.
+
+### Current feature snapshot
+
+- **Authentication and shell:** password-only login against bcrypt hashes in SQLite; temporary lockout; protected React routes; eight-icon navigation rail; current account display; live clock; logout; persisted light/dark theme.
+- **Dashboard:** active/latest cash-session status, session sales totals, low/out-of-stock counts, maintenance alerts, and shortcuts.
+- **Inventory:** categories, create/edit/delete items, fuzzy Arabic name/barcode search, barcode auto-detection, stock receiving, low/out/available status, sensitive-price hold-to-reveal, item details, server-side counts, pagination, and configurable page size.
+- **Sales and invoices:** retail/wholesale line pricing, invoice discount, cash/visa payment, per-line warranties, stock deduction, returns with stock restoration, printable invoice details, and a merged sale/maintenance invoice list.
+- **Maintenance:** persisted intake draft, customer/device/issue data, minimum price and price type, status workflow, priced operations, linked spare-part consumption, delivery/payment, warranty, and printable request details.
+- **Reports:** sales, profit, maintenance, inventory status, and top/bottom products; persisted date/filter choices; PDF and Excel export.
+- **Daily cash:** one explicit open session at a time, opening cash, ledger-linked movements, withdrawals, close settlement, historical settlement edits, and a backup trigger after close.
+- **Backup and data transfer:** local plus secondary/OneDrive destinations, automatic startup and post-close backups, manual backup, retention, history, custom destinations, full database export, validated import, and relaunch after import.
+- **Shared UX:** toasts, confirm dialogs, reusable modals/filters/pickers, route code splitting, persisted drafts and filters, pagination, SVG icons, formatting utilities, and print-preview windows.
 
 ## Root Files
 - `package.json`
@@ -11,7 +25,7 @@ This project is an Electron + React application written in TypeScript. It is a d
   - Uses `electron-builder` for packaging the app.
 
 - `README.md`
-  - Currently contains the project title only.
+  - Contains the Arabic project overview, requirements, development/build commands, architecture, security notes, and manual verification commands.
 
 - `electron.vite.config.ts`
   - Electron Vite configuration file.
@@ -37,6 +51,8 @@ Electron main process code lives under `electron/main`.
   - Handles application lifecycle events (`ready`, `activate`, `window-all-closed`).
   - Loads a development URL when `ELECTRON_RENDERER_URL` exists, otherwise loads the compiled renderer HTML.
   - Initializes the database and IPC handlers before creating the window.
+  - Enables `sandbox`, `contextIsolation`, and disables Node integration in the renderer.
+  - Restricts new windows to the system browser and starts the daily automatic backup after the first renderer load.
 
 - `electron/main/db/connection.ts`
   - Creates and returns a `better-sqlite3` database instance.
@@ -61,7 +77,7 @@ Electron main process code lives under `electron/main`.
 
 **القيد الذي لا يمكن تجاوزه**: كل مُدخَل في `ADDED_COLUMNS` لازم يكون إضافة آمنة — nullable، أو `NOT NULL` مع `DEFAULT`. و`ALTER TABLE ADD COLUMN` في SQLite **لا يستطيع** إضافة أو تعديل قيد `CHECK` أو `UNIQUE` على جدول قائم؛ هذا يتطلب إعادة بناء الجدول كاملاً (إنشاء جدول جديد → نسخ الصفوف → حذف القديم → إعادة تسمية). لذلك أي تغيير على قيم `CHECK` مسموحة هو قرار أثقل بكثير من إضافة عمود — وهذا بالضبط سبب عدم إضافة حالة صيانة جديدة (انظر Design decisions في Maintenance Module).
 
-المصفوفة تحمل حالياً ستة أعمدة: الأربعة التي أضافتها وحدة الصيانة (`maintenance_requests.issue_description`, `.price_type`, `.min_price`, و`warranties.maintenance_request_id`)، والاثنان اللذان أضافهما نظام النسخ الاحتياطي (`backups_log.file_path` و`.error_message` — كلاهما nullable، انظر "Backup System").
+المصفوفة تحمل حالياً **11 عموداً**: أربعة للصيانة (`maintenance_requests.issue_description`, `.price_type`, `.min_price`, و`warranties.maintenance_request_id`)، اثنان للنسخ الاحتياطي (`backups_log.file_path` و`.error_message`)، وأربعة لأثر جلسة الجرد (`daily_cash_counts.opened_by`, `.opened_at`, `.edited_by`, `.edited_at`) بالإضافة إلى `transactions.daily_cash_count_id`. بعد الإضافات، `migrateDailyCashSessions(db)` يربط الحركات القديمة بصفوف الجرد، يقفل الجلسات القديمة الزائدة، وينشئ فهرساً جزئياً فريداً يضمن جلسة مفتوحة واحدة فقط.
 
 - `electron/main/db/schema.sql`
   - SQLite schema definitions for all tables: `users`, `settings`, `categories`, `items`, `invoices`, `invoice_items`, `returns`, `maintenance_requests`, `maintenance_operations`, `warranties`, `daily_cash_counts`, `cash_withdrawals`, `backups_log`, `transactions`.
@@ -187,7 +203,7 @@ Seeded on first run with four default categories: اكسسوارات كمبيو�
 > **الأعمدة الأربعة المُضافة في يوم الصيانة** — `maintenance_requests.issue_description` (لم يكن هناك مكان لوصف العطل أصلاً)، `.price_type` (لتحديد مصدر تسعير قطع الغيار)، `.min_price` (لفحص الحد الأدنى عند التسليم)، و`warranties.maintenance_request_id` (لأن الجدول كان يربط الصيانة بـ `maintenance_operation_id` فقط، ولا مكان لضمان على مستوى الطلب ككل). كلها إضافات آمنة (nullable أو `NOT NULL` مع `DEFAULT`)، ومسجَّلة في `ADDED_COLUMNS` بـ `migrate.ts` — انظر "Adding a column to an existing table" في قسم Electron Main Process، فهذا النمط عام لكل الوحدات لا خاص بالصيانة.
 
 ### Daily Cash Tables
-كل الكتابة على هذين الجدولين تمر حصراً عبر `electron/main/ipc/dailyCash.ipc.ts` (انظر قسم **Daily Cash Module** أدناه). الجدولان موجودان في `schema.sql` منذ اليوم الأول المشترك، و**لم يُضَف عليهما ولا عمود واحد** عند بناء الوحدة — أعمدة المخطط الأصلية غطّت كل ما احتاجه المنطق المطلوب، فلا سطر جديد في `ADDED_COLUMNS` بـ `migrate.ts`. عدم التعديل هنا التزام بقاعدة "Adding a column to an existing table" لا تجاهل لها، تماماً كما لم تلمس وحدة الصيانة `helpers.ts` لأنها لم تُضِف أي قيد `UNIQUE`.
+كل الكتابة على هذين الجدولين تمر حصراً عبر `electron/main/ipc/dailyCash.ipc.ts`. الجرد صار **جلسة تُفتح وتُقفل يدويًا**؛ تاريخ `count_date` هو اسم يوم الفتح، لكنه لا يحدد نهاية الجلسة. أضيفت أعمدة الفتح وأثر التعديل التاريخي عبر `ADDED_COLUMNS`، مع ترحيل يربط الحركات القديمة بصفوف جردها ويحافظ على جلسة مفتوحة واحدة فقط.
 
 #### `daily_cash_counts`
 | column | type | notes |
@@ -202,10 +218,14 @@ Seeded on first run with four default categories: اكسسوارات كمبيو�
 | `difference_cash` | REAL | `actual_cash − expected_cash`، تُحسب وتُخزَّن لحظة الإقفال |
 | `difference_visa` | REAL | `actual_visa − expected_visa`، تُحسب وتُخزَّن لحظة الإقفال |
 | `note` | TEXT | ملاحظة الفرق. **إلزامية عند وجود أي فرق ≠ صفر** (يفرضها `dailyCash:closeDay` بالباك اند)، واختيارية غير ذلك. لاحظ أن اسم العمود `note` مفرداً وليس `notes` كبقية الجداول |
+| `opened_by` | INTEGER → users(id) | المستخدم الذي فتح الجلسة |
+| `opened_at` | TEXT | لحظة الفتح اليدوي؛ وجودها مع غياب `closed_at` يعني أن الجلسة مفتوحة |
 | `closed_by` | INTEGER → users(id) | يُملأ من `AuthUser.id`، بنفس آلية `invoices.created_by` |
-| `closed_at` | TEXT | **`NULL` = اليوم لسا مفتوح.** هذا العمود وحده هو مؤشّر الإقفال في كل الوحدة — لا يوجد عمود `status` ولا علم منفصل |
+| `closed_at` | TEXT | لحظة الإقفال اليدوي؛ تغيّر التاريخ أو عبور منتصف الليل لا يملأها |
+| `edited_by` | INTEGER → users(id) | آخر مستخدم عدّل تسوية جرد تاريخي |
+| `edited_at` | TEXT | وقت آخر تعديل تاريخي |
 
-**وجود صف لا يعني أن اليوم مُقفل.** الصف يُنشأ ضمنياً بأول إدخال كاش افتتاحي أو بأول سحبة (لأن `cash_withdrawals` تحتاج أباً)، ويبقى `closed_at` فارغاً حتى الإقفال الفعلي. وقراءة ملخص يوم لم يُلمَس **لا تنشئ له صفاً إطلاقاً** (`dailyCash:getSummary` قراءة صرفة).
+**الصف يُنشأ فقط بكبسة فتح الجرد.** `opened_at != NULL AND closed_at = NULL` هي الجلسة المفتوحة، ويوجد فهرس جزئي فريد يمنع وجود جلستين مفتوحتين معًا. قراءة تاريخ قديم لا تنشئ صفًا.
 
 #### `cash_withdrawals`
 | column | type | notes |
@@ -226,12 +246,13 @@ Seeded on first run with four default categories: اكسسوارات كمبيو�
 - `amount REAL NOT NULL` — always positive; `type` determines the sign in any calculation, the row itself never stores a negative amount.
 - `payment_method TEXT NOT NULL CHECK(payment_method IN ('cash', 'visa'))`
 - `reference_id INTEGER` — the invoice id (for `sale`/`return`) or the maintenance request id (for `maintenance_delivery`); intentionally **not** a strict foreign key, because one column points at two different tables depending on `type`.
+- `daily_cash_count_id INTEGER REFERENCES daily_cash_counts(id)` — جلسة الجرد التي كانت مفتوحة لحظة الحركة؛ هذا هو أساس تجميع الجرد، لا تاريخ `created_at`.
 - `created_at TEXT NOT NULL DEFAULT (datetime('now'))`
 
 **The rule every team member must follow:**
 - **Sales module**: every successful sale inserts a `type='sale'` row; every return inserts a `type='return'` row (same positive `amount` — the daily cash module subtracts it because it's a `return`, not because the value is negative).
 - **Maintenance module**: a `type='maintenance_delivery'` row is inserted **only** at the moment "تم التسليم" (delivered) is pressed — never at intake, never mid-repair. **هذه القاعدة مطبَّقة ومختبَرة فعلياً الآن**: `maintenance:createRequest` و`maintenance:addOperation` لا يلمسان جدول `transactions` إطلاقاً، والصف الوحيد يُكتب داخل معاملة `maintenance:markDelivered`.
-- **Daily cash module**: computes "expected" by summing/subtracting `transactions` rows for the target date, split by `payment_method` (cash and visa computed independently).
+- **Daily cash module**: computes "expected" by summing/subtracting rows carrying the selected `daily_cash_count_id`. `recordTransaction` refuses any financial movement when no session is open، so nothing falls silently outside a count.
 
 **🔒 It is mandatory for both the Sales and Maintenance modules to write through this table instead of computing their own totals.** Any module that bypasses `transactions` and does its own cash-total math will silently desync from the daily cash count.
 
@@ -240,15 +261,16 @@ The IPC layer is split between main handlers and the renderer-safe preload bridg
 
 - `electron/main/ipc/index.ts`
   - Central register function for IPC handlers.
-  - Calls `registerAuthIpc`, `registerSettingsIpc`, `registerTransactionsIpc`, `registerInventoryIpc`, `registerSalesIpc`, `registerMaintenanceIpc`, `registerReportsIpc`, `registerDailyCashIpc`, and `registerBackupIpc`.
+  - Calls `registerAuthIpc`, `registerSettingsIpc`, `registerTransactionsIpc`, `registerInventoryIpc`, `registerSalesIpc`, `registerMaintenanceIpc`, `registerReportsIpc`, `registerDailyCashIpc`, `registerBackupIpc`, and `registerPrintIpc`.
 
 - `electron/main/ipc/auth.ipc.ts`
   - Handles `auth:login` IPC requests from the renderer, wrapped in `IpcResult` via `handleIpc`.
   - `registerAuthIpc(db)` — يأخذ اتصال قاعدة البيانات لأن التحقق يقرأ من جدول `users`.
-  - يستقبل `{ password }`، يقرأ الحساب الوحيد الفعّال من جدول `users` (`is_active = 1`)، ثم يطابق كلمة السر بـ **`bcrypt.compareSync` مع `password_hash`** المخزَّن. لا توجد أي مقارنة نص صريح في أي مسار.
+  - يستقبل `{ password }`، يقرأ **كل** الحسابات الفعّالة من جدول `users` (`is_active = 1` - لم يعد `LIMIT 1`، انظر "Users Module" أدناه)، ثم يطابق كلمة السر بـ **`bcrypt.compareSync` مع `password_hash`** لكل حساب حتى أول تطابق. لا توجد أي مقارنة نص صريح في أي مسار.
   - يُرجع `{ success, user?, message? }` حيث `user` هو `{ id, full_name }` — **`password_hash` لا يغادر الـ main process إطلاقاً**.
   - **رسالة فشل واحدة لكل الحالات** (`كلمة السر غير صحيحة`) سواء كان الحساب غير موجود أو معطَّلاً أو كلمة السر خاطئة. ولنفس السبب يُنفَّذ `bcrypt.compareSync` على هاش وهمي عند عدم وجود حساب فعّال، حتى يبقى زمن الرد متقارباً.
   - يستخدم `compareSync` لا `compare` غير المتزامنة، لأن `handleIpc` في المشروع كله متزامن (مثل `better-sqlite3`)؛ تحويله لغير متزامن يمس كل الوحدات لا هذا الملف وحده.
+  - **🔁 (يوم 8) `auth:changePassword(id, newPassword)`** — تستقبل معرف الحساب من `AuthContext` وكلمة السر الجديدة، ولا تطلب الكلمة القديمة. تستهلكها شاشة الإعدادات؛ ولأن الـ main process لا يثبت جلسة المستخدم حالياً، يجب عدم اعتبار معرف الريندرر حدّاً أمنياً (انظر `APP_AUDIT_REPORT.md`).
   - > 🔐 **هذا الملف يستاهل مراجعة أمنية دورية — كان فيه ثغرة تجاوز مصادقة كاملة.** التفاصيل الكاملة في "Security incident" ضمن Important Notes. لا تضِف أي ثابت كلمة سر ولا مسار تحقق بديل هنا ولو "مؤقتاً للتطوير".
 
 - `electron/main/ipc/settings.ipc.ts`
@@ -273,10 +295,11 @@ The IPC layer is split between main handlers and the renderer-safe preload bridg
   - **`inventory:createCategory(name)`** → inserts a new row into `categories` and returns it (`id` + `name`). Relies on the existing `categories.name` UNIQUE constraint (already mapped to a friendly Arabic message in `helpers.ts`) for duplicate-name rejection — no separate manual duplicate check. Throws `BusinessError` if `name` is empty/whitespace-only. Two consumers now: the inline "+ إضافة تصنيف جديد" flow inside `ItemFormModal`, and the standalone `CategoriesModal` (see below).
   - **`inventory:updateCategory(id, name)`** → renames a category (`UPDATE categories SET name = ?`) and returns the updated row. Same trim/empty validation as `createCategory`; the same `categories.name` UNIQUE mapping in `helpers.ts` rejects a rename onto an existing name.
   - **`inventory:deleteCategory(id)`** → deletes a category row, but only if no `items` row still references it (`SELECT COUNT(*) FROM items WHERE category_id = ?`); otherwise throws `BusinessError('لا يمكن حذف الفئة لارتباطها بأصناف موجودة')`. Mirrors `inventory:deleteItem`'s referential-integrity-guard pattern one level up.
-  - **`inventory:getItems(filters?)`** → `Item[]` with optional dynamic filtering:
+  - **`inventory:getItems(filters?)`** → `Item[]` with optional dynamic filtering and optional `limit`/`offset` pagination:
     - `categoryId` — exact match on `category_id`.
-    - `search` — case-insensitive LIKE on `name` or `barcode`.
+    - `search` — بحث مرن ومرتّب حسب الصلة على `name` (يدعم الكلمات غير المتجاورة أو مختلفة الترتيب، وتوحيد اختلافات الكتابة العربية، والخطأ البسيط بحرف أو حرفين) مع إبقاء البحث الجزئي/التام في `barcode`.
     - `status` — computed filter translated to SQL via the exported `itemStatusCondition(status)` helper: `'out'` → `quantity = 0`; `'low'` → `quantity > 0 AND quantity <= min_quantity`; `'available'` → `quantity > min_quantity`.
+  - **`inventory:getItemsCount(filters?)`** → total matching rows without pagination; used by the inventory page.
   - **`inventory:getItemByBarcode(barcode)`** → `Item | null`.
   - **`inventory:createItem(data)`** → inserts a new row, setting `last_received_at = date('now')` at creation time (a brand-new item's initial quantity counts as an intake), and returns the created `Item`.
   - **`inventory:updateItem(id, data)`** → updates only the supplied fields (never touches `quantity`) and auto-sets `updated_at = datetime('now')`. Returns the updated `Item`.
@@ -293,28 +316,35 @@ The IPC layer is split between main handlers and the renderer-safe preload bridg
 `BusinessError extends Error` is exported from `helpers.ts`. When thrown inside any `handleIpc` callback, its message is passed through to the renderer as-is (in Arabic) instead of being replaced by the generic fallback. Use it for business-rule violations like referential-integrity guards in `deleteItem` or invalid input checks in `receiveStock`. Do **not** use it for unexpected or unknown errors — those should throw plain `Error` and let the fallback message fire.
 
 - `electron/main/ipc/sales.ipc.ts`
-  - Handles the four `sales:*` channels (invoice creation, listing, details, returns). All handlers are wrapped via `handleIpc`, and the two write channels run their whole body inside a `db.transaction(...)`.
+  - Handles five `sales:*` channels (invoice creation, listing, list count, details, returns). All handlers are wrapped via `handleIpc`, and the two write channels run their whole body inside a `db.transaction(...)`.
   - Exports `Invoice`, `InvoiceItem`, `InvoiceItemDetails`, `InvoiceDetails`, `ReturnRecord`, `ReturnRecordDetails`, `InvoiceFilters`, `CreateInvoiceData`, `CreateInvoiceItemData`, `CreateReturnItemData` — imported and re-exported by `preload/index.ts`.
   - **Full documentation of the channels, payload shapes and design decisions is in the dedicated "Sales Module" section below.**
 
 - `electron/main/ipc/maintenance.ipc.ts`
-  - Handles the six `maintenance:*` channels (intake, listing, details, operations, status, delivery). All handlers are wrapped via `handleIpc`, and the two write channels that touch more than one table (`addOperation`, `markDelivered`) run their whole body inside a `db.transaction(...)`.
+  - Handles seven `maintenance:*` channels (intake, listing, list count, details, operations, status, delivery). All handlers are wrapped via `handleIpc`, and the two write channels that touch more than one table (`addOperation`, `markDelivered`) run their whole body inside a `db.transaction(...)`.
   - Exports `MaintenanceRequest`, `MaintenanceOperation`, `MaintenanceOperationDetails`, `MaintenanceRequestDetails`, `MaintenanceStatus`, `MaintenanceFilters`, `WarrantyRecord`, `CreateMaintenanceRequestData`, `CreateMaintenanceOperationData`, `CreateWarrantyData`, `DeliverMaintenanceData` — imported and re-exported by `preload/index.ts`.
   - **Full documentation of the channels, payload shapes and design decisions is in the dedicated "Maintenance Module" section below.**
 
 - `electron/main/ipc/reports.ipc.ts`
-  - Handles the two shared `reports:*` export channels (`exportPdf`, `exportExcel`) consumed by all five report screens, plus the first real report data channel, `reports:getInventoryStatus`. Registered via `registerReportsIpc(db)` — further report data-query channels (sales, profit, ...) get added to this same file.
+  - Handles the two shared export channels (`exportPdf`, `exportExcel`) and all five report data channels: inventory status, profit, sales, maintenance, and top/bottom products.
   - **Full documentation is in the dedicated "Reports Module — Shared Foundation" section below.**
 
 - `electron/main/ipc/dailyCash.ipc.ts`
-  - Handles the four `dailyCash:*` channels (`getSummary`, `setOpeningCash`, `addWithdrawal`, `closeDay`). Registered via `registerDailyCashIpc(db)`. All handlers are wrapped via `handleIpc`, and the three write channels run their whole body inside a `db.transaction(...)`.
-  - Exports `CashWithdrawal`, `DailyCashCount`, `DailyCashMovement`, `DailyCashSummary`, `CreateWithdrawalData`, `CloseDailyCashData` — imported and re-exported by `preload/index.ts`.
+  - Handles nine `dailyCash:*` channels: `getSummary`, `getActiveSummary`, `getLatestSummary`, `openDay`, `setOpeningCash`, `addWithdrawal`, `deleteWithdrawal`, `closeDay`, and `updateClosedDay`.
+  - Exports the session/open/close/update payloads and summary types consumed by the preload and renderer.
   - **The only module in the project that *reads* the shared `transactions` ledger**, and the only place the "expected cash/visa" formula exists.
   - **Full documentation of the channels, payload shapes and design decisions is in the dedicated "Daily Cash Module" section below.**
 
 - `electron/main/ipc/backup.ipc.ts`
-  - Handles the two `backup:*` channels (`runNow`, `getHistory`). Registered via `registerBackupIpc(db)`. غلاف رفيع فقط — منطق النسخ الفعلي في `electron/main/backup.ts` لأنه يُستدعى أيضاً من الإقلاع التلقائي في `index.ts`.
+  - Handles seven `backup:*` channels: run now, history, destination configuration, choose/reset destination, full database export, and full database import.
   - ⚠️ نجاح غلاف `IpcResult` في `backup:runNow` يعني "التشغيل تم" لا "المقصدان نجحا" — انظر "Backup System".
+
+- `electron/main/ipc/print.ipc.ts`
+  - Handles `print:html`, opens an isolated preview window with print/close controls, and delegates the final print/PDF choice to the operating-system print dialog.
+
+- `electron/main/restore.ts`
+  - Exports a consistent database snapshot to a user-selected file.
+  - Validates SQLite integrity and required tables before import, takes a pre-import backup, closes the live connection, replaces the database, and relaunches the app.
 
 - `electron/main/backup.ts`
   - ليس ملف IPC: منطق النسخ الاحتياطي الفعلي (`runBackup`, `getBackupHistory`, `hasSuccessfulAutoBackupToday`, `runAutoBackupIfNeeded`) والكتابة على `backups_log`، بنفس نمط `electron/main/utils/warranty.ts`.
@@ -323,7 +353,7 @@ The IPC layer is split between main handlers and the renderer-safe preload bridg
 
 - `electron/preload/index.ts`
   - Exposes a secure `window.api` object to the renderer.
-  - Provides `auth.login(password)`, `settings.get`, `settings.set`, `transactions.record`, `transactions.getByDateRange`, the full `inventory.*` API (including `updateCategory`/`deleteCategory`), the full `sales.*` API, the full `maintenance.*` API, the full `reports.*` API (`getInventoryStatus`, `exportPdf`, `exportExcel` — see below), the full `dailyCash.*` API, and `backup.runNow` / `backup.getHistory`.
+  - Provides the explicit typed bridge for auth, settings, transactions, inventory, sales, maintenance, reports, daily cash, backup/import/export, and HTML printing.
   - Uses `contextBridge` and `ipcRenderer.invoke`.
   - Every method is typed to resolve `Promise<IpcResult<T>>`.
   - Re-exports the sales and maintenance types (`export type { Invoice, ..., MaintenanceRequest, ... }`) alongside `Api`.
@@ -363,8 +393,9 @@ Renderer source is under `src`.
 
 - `src/App.tsx`
   - Sets up React Router with hash routing.
-  - Wraps the whole app in `ToastProvider` (outermost) and `AuthProvider`.
-  - Defines routes for `/login`, `/dashboard`, `/inventory`, `/sales`, `/maintenance`, `/invoices`, `/reports`, and `/daily-cash`.
+  - Wraps the app in `ThemeProvider`, `ToastProvider`, and `AuthProvider`.
+  - Defines routes for `/login`, `/dashboard`, `/inventory`, `/sales`, `/maintenance`, `/invoices`, `/reports`, `/daily-cash`, and `/settings`.
+  - Lazily loads every route; `MainLayout` has a content-level `Suspense` boundary so the rail and top bar remain visible during page loading.
   - Wraps private routes with `ProtectedRoute` and `MainLayout`.
 
 ### Authentication and Context
@@ -374,17 +405,20 @@ Renderer source is under `src`.
   - Implements `login(password)` using `window.api.auth.login`. `setUser` تُغذّى حصراً من `result.user` العائد من الـ IPC — المكوّن لا يبني كائن مستخدم من عنده أبداً.
   - Implements `logout` to clear state.
 
+- `src/context/ThemeContext.tsx`
+  - Chooses the saved theme or the operating-system preference on first use, writes `data-theme` on the root element, persists the choice in `localStorage`, and exposes `toggleTheme()`.
+
 - `src/routes/ProtectedRoute.tsx`
   - Checks authentication state.
   - Redirects unauthenticated users to `/login`.
 
 ### Layout and Navigation
 - `src/layouts/MainLayout.tsx`
-  - Main app layout wrapper with sidebar navigation and header.
-  - Loads shop name from settings via `window.api.settings.get('shop_name')`, shown in the sidebar title (`.sidebar__title`). **The duplicate shop-name span in the header itself (`.header__shop-name`) was removed** — the name only needs to appear once, and the sidebar already shows it on every screen.
-  - Nav items: المخزون، المبيعات، الصيانة، **الفواتير** (new — links to `/invoices`, see "Invoices Module"), التقارير، الجرد اليومي.
+  - Main app layout wrapper with a compact icon rail and top bar.
+  - Loads `shop_name` from settings, falling back to `فتوح للإلكترونيات`.
+  - Nav items: الرئيسية، المخزون، المبيعات، الصيانة، الفواتير، التقارير، الجرد اليومي، الإعدادات.
   - Displays user full name and local date/time.
-  - Includes a logout button.
+  - Includes SVG icons from `src/components/shared/icons.tsx`, a light/dark theme toggle, and logout.
 
 - `src/layouts/MainLayout.css`
   - Styles the sidebar, header, content area, navigation links, and logout button.
@@ -413,6 +447,8 @@ Renderer source is under `src`.
   - **Row actions — three buttons per row**: "تعديل" opens `ItemFormModal` in edit mode (unchanged); "استلام" opens `ReceiveStockModal` **for that specific item** (the modal no longer has its own item picker — see below); "حذف" opens the shared `ConfirmDialog` and, on confirm, calls `window.api.inventory.deleteItem(id)` (already existed as an IPC channel, but this is its first UI entry point) — the confirm message explicitly reminds the user the delete is refused if the item still has linked invoices or maintenance operations.
   - The "إضافة صنف جديد" button and each row's "تعديل" button both open `ItemFormModal` (`mode: 'create'` / `mode: 'edit'` respectively — see `components/ItemFormModal.tsx` below).
   - A `reloadToken` counter (bumped after a successful create/edit, receive, or delete) sits in the items-fetch effect's dependency array purely to force a re-fetch, without otherwise touching the current search/category/status filters.
+  - Search/category/status and page size persist in `localStorage`; rows are fetched with `limit`/`offset`, the total comes from `inventory:getItemsCount`, and `Pagination` renders previous/next controls.
+  - Clicking a row opens `ItemDetailsModal`, which shows the complete item record and supports printing the details.
   - Shows a loading state while a fetch is in flight and a "لا يوجد نتائج" state when the filtered result is empty; fetch failures surface through `useToast().showError`.
 
 - `src/pages/Inventory/components/ItemFormModal.tsx`
@@ -461,6 +497,9 @@ Renderer source is under `src`.
   - The real daily cash count screen (single screen, no tabs): date picker, opening cash, live "expected" cash/visa read from `transactions`, cash withdrawals, and the close/count flow.
   - **Fully documented in the "Daily Cash Module" section below** — that section is the reference for both this page and its IPC layer.
 
+- `src/pages/Settings/Settings.tsx` / `.css`
+  - Account details, password change, logout, backup history/run-now controls, local/secondary destination selection, database export, and destructive database import with confirmation.
+
 - `src/components/PlaceholderPage.tsx`
   - مكوّن placeholder عام كان يُستخدم للصفحات غير المبنية. **بلا أي مستهلك الآن** بعد ما صارت `Dashboard` شاشة حقيقية (كانت آخر من يستورده) — الملف موجود ولم يُحذف، لكن لا تبنِ عليه شاشة جديدة.
 
@@ -504,6 +543,12 @@ Renderer source is under `src`.
 - `src/components/shared/DateRangeFilter.tsx` / `.css`
   - The unified period filter for all five report screens. Four selectable modes (day/month/year/custom range), always normalizing to the same `{ from: string; to: string }` (`YYYY-MM-DD`) output regardless of mode. **Fully documented in the "Reports Module — Shared Foundation" section below.**
 
+- `src/components/shared/Pagination.tsx` / `.css` and `PageSizeSelect.tsx` / `.css`
+  - Shared server-side paging controls used by inventory, maintenance requests, and the merged invoices list. Page-size choices are 25/50/100.
+
+- `src/components/shared/icons.tsx`
+  - Dependency-free SVG icon set used by navigation, search, user, theme, and logout controls.
+
 ### Hooks
 `src/hooks/` holds generic renderer-side hooks meant to be reused across feature modules, the same way `src/components/shared/` holds generic components.
 
@@ -517,11 +562,14 @@ Renderer source is under `src`.
   - `onScan` is kept in a `ref` (not a `useEffect` dependency) so callers can pass an inline closure without re-arming the timer on every render; an empty/whitespace-only `value` never fires.
   - Two consumers today: `Inventory.tsx`'s search field (a settled value that matches a barcode opens that item for edit) and `NewSale.tsx`'s barcode field (a settled match is added to the cart automatically, with `Enter` still available as an explicit "I'm done typing" fallback that also surfaces a "no such barcode" error — the auto-scan path stays silent on a miss so it doesn't interrupt manual typing).
 
+- `src/hooks/usePersistedState.ts`
+  - Generic `useState` wrapper that initializes JSON values from `localStorage` and writes every change back. It preserves sales and maintenance drafts, active tabs, list filters, date ranges, page sizes, and other UI choices across route changes and restarts.
+
 ### Styles
 - `src/styles/theme.css`
-  - The single, unified source of the app's design system — every page and shared component reads its colors, radius, shadows, and transitions from these CSS variables instead of hardcoding values.
-  - Palette: deep slate (`--color-primary`) for structural elements and headings, teal (`--color-accent`) for buttons/links/focus states, plus semantic success/warning/danger colors and neutral surface/border/text tones.
-  - Each interactive color has a matching `-hover` step: `--color-primary-hover`, `--color-accent-hover`, `--color-danger-hover`, and `--color-success-hover` (added by the maintenance module for the "تم التسليم" confirm buttons — the palette had no darker green until then). **إذا احتجت درجة لون جديدة، ضِفها هنا كمتغيّر ولا تكتب قيمة ثابتة في CSS الوحدة**؛ ملف الثيم هو المكان الوحيد المسموح فيه بقيم `#hex` صريحة.
+  - The main source of the app's design tokens: black/ink structural colors, an orange accent, semantic success/warning/danger colors, surfaces, borders, text, radii, shadows, layout sizes, and transitions.
+  - Defines both light variables and `:root[data-theme='dark']` overrides; `ThemeContext` controls the active set.
+  - Each interactive color has a matching hover step. New reusable colors should normally be added as tokens here; a number of component styles currently still contain literal white/rgba values, listed as a cleanup item in `APP_AUDIT_REPORT.md`.
   - `--color-danger-soft` (`#fca5a5`) — **أُضيف بمراجعة التناسق البصري (يوم 6)**، وهو المتغيّر الوحيد الذي أضافته تلك المراجعة. درجة حمراء فاتحة للنص التحذيري **فوق خلفية داكنة**، لأن `--color-danger` نفسه غير مقروء على `--color-primary`. مستهلكه الوحيد اليوم نص زر "تسجيل خروج" بالشريط الجانبي. لا تستعمله كخلفية شريط خطأ — لذلك نمط مختلف موثَّق أدناه.
   - **درجات شفافة من لون موجود لا تُضاف كمتغيّر جديد**: استخدم `color-mix(in srgb, var(--color-X) N%, transparent)` بدل كتابة `rgba(...)` بالقيم الخام. هذا هو النمط المعتمد بكل الملفات بعد مراجعة يوم 6 (خلفيات أشرطة الخطأ، تدرّجات الأبيض بالشريط الجانبي، طبقة تعتيم المودال).
   - **النص فوق أي خلفية لونية معبّأة (accent/danger/success/primary) هو `var(--color-surface)`** لا `#fff` — نفس القيمة، ومتغيّر موجود أصلاً، فلا داعي لمتغيّر `on-accent` منفصل.
@@ -539,8 +587,8 @@ Renderer source is under `src`.
 - **RTL سليم بالكامل**: لا `direction: ltr`، ولا أيقونة/سهم يفترض LTR. `border-right` على بند الشريط الجانبي و`left` بالتوست مقصودان وموثّقان (التوست أسفل اليسار بالتصميم).
 - **نصوص الحالات موحّدة**: `جارٍ التحميل...` و`لا يوجد نتائج` بنفس الصياغة بـ 13 شاشة/مكوّن، وكل الوحدات تمر بـ`useToast` ونمط `submitError` الموثّق.
 
-**المخالفات المكتشَفة والمُصلَحة:**
-1. **قيم لون صريحة خارج `theme.css` — 30 حالة بـ 15 ملفاً، كلها أُزيلت.** لم يبقَ ولا `#hex` ولا `rgba()` واحدة خارج ملف الثيم:
+**المخالفات المكتشَفة والمُصلَحة وقت هذه المراجعة التاريخية:**
+1. **قيم اللون الصريحة أُزيلت وقتها، لكن هذا الادعاء لم يعد صحيحاً في الشجرة الحالية.** إعادة التصميم اللاحقة أعادت عدداً من `#fff/#ffffff/rgba(...)` خارج `theme.css`; راجع مراجعة 2026-08-06 في `APP_AUDIT_REPORT.md` بدل اعتبار الأرقام التالية فحصاً حالياً:
    - `#fff` بـ 14 موضعاً (`MainLayout`, `Badge`, `Toast`, `ConfirmDialog`, `Login`, `Inventory`, مودالَي المخزون، وخمس شاشات تقارير) — غلطة نسخ-لصق عن قيمة موجودة أصلاً بالثيم، لا حاجة لمتغيّر جديد → `var(--color-surface)`.
    - نسخ خام من ألوان الثيم بـ`rgba()`: `rgba(15,23,42,0.5)` بطبقة تعتيم المودال، `rgba(13,148,136,·)` بالشريط الجانبي وشعار الدخول، `rgba(220,38,38,·)` بزر الخروج، وستة تدرّجات `rgba(255,255,255,·)` بالشريط الجانبي → كلها `color-mix` على المتغيّر المقابل.
    - `#fca5a5` (نص زر الخروج) — الحالة الوحيدة التي كانت فعلاً درجة جديدة غير موجودة بالثيم → أُضيفت كمتغيّر `--color-danger-soft`.
@@ -1053,28 +1101,30 @@ A renderer-only screen — **there is no `invoices.ipc.ts`**, it composes the ex
 ## Daily Cash Module
 رابع وحدة منجَزة فعلياً بعد المخزون والمبيعات والصيانة (وموديول التقارير). تملك جدولَي `daily_cash_counts` و`cash_withdrawals` (موثَّقان تحت "Daily Cash Tables" أعلاه)، وهي **القارئ الوحيد لجدول `transactions`** بالمشروع — كل وحدة أخرى كاتبة فيه لا قارئة منه.
 
+> **النموذج الحالي (جلسات يدوية):** المستخدم يفتح جرد اليوم بكبسة مع الكاش الافتتاحي، وتُربط كل حركة مالية لاحقة بمعرّف هذا الجرد حتى لو عبرت منتصف الليل. لا تُفتح جلسة جديدة تلقائيًا، ولا تُقبل حركة مالية بلا جلسة مفتوحة. الإقفال يدوي، ويمكن اختيار جرد مُقفل قديم وتعديل الكاش الافتتاحي/الفعلي/الفيزا/الملاحظة؛ يعيد الباك اند حساب المتوقع والفروقات ويحفظ `edited_by/edited_at`. القنوات الجديدة الأساسية: `getActiveSummary`, `getLatestSummary`, `openDay`, `updateClosedDay`, و`deleteWithdrawal`. أي وصف قديم أدناه يعتمد `date(created_at)` أو يعتبر اليوم غير الموجود «مفتوحًا» تجاوزه هذا النموذج.
+
 الفكرة كلها بسطر واحد: النظام يعرف كم **يُفترض** أن يكون بالدرج وبجهاز الفيزا (من الدفتر)، والموظف يُدخل كم **يوجد فعلاً** (من العدّ اليدوي وكشف الجهاز)، والفرق بينهما لا يُحفظ أبداً بلا تفسير مكتوب.
 
 ### Design decisions (read before changing anything here)
 
 | القرار | السبب |
 |---|---|
-| **المتوقع يُقرأ من `transactions` حصراً، ولا يُعاد اشتقاقه من `invoices`/`returns`/`maintenance_requests`** | القيد الإلزامي المنصوص عليه بقسم "The `transactions` Table". كل استعلامات المبالغ بالوحدة تمر من دالة واحدة (`computeDayMovement`) وهي **الاستعلام الوحيد على `transactions` بالملف كله** — فما في نقطة ثانية يمكن أن تنفصل بصمت عمّا سجّلته المبيعات والصيانة. |
+| **المتوقع يُقرأ من `transactions` حصراً، ولا يُعاد اشتقاقه من `invoices`/`returns`/`maintenance_requests`** | كل حركة جديدة تحمل `daily_cash_count_id` وتُجمَّع عبر `computeSessionMovement`; التاريخ يُستخدم فقط كمسار توافق للحركات القديمة غير المرتبطة. |
 | **⚠️ تسليم الصيانة يُضاف للكاش المتوقع ولا يُطرح منه** | خطة العمل الأصلية صاغت المعادلة بصيغة تُوحي بطرح تسليمات الصيانة (`مبيعات كاش − مرتجعات كاش − تسليمات صيانة كاش`). **نُفِّذت بإشارة موجبة عمداً**، لأن صف `type='maintenance_delivery'` يُكتب لحظة **قبض** الزبون للمبلغ عند التسليم (انظر `maintenance:markDelivered`)، فهو دخل داخل للدرج تماماً كالبيع. القاعدة العامة بالمشروع أن `amount` موجب دائماً و`type` هو من يحدد الإشارة، و**النوع الوحيد الذي يُطرح هو `return`**. طرحه كان سيُظهر عجزاً وهمياً بقيمة ضِعف إيراد الصيانة كل يوم فيه تسليم كاش. مذكور أيضاً كتعليق فوق `computeDailyCashSummary`. |
 | **الفرق ≠ صفر بلا ملاحظة مرفوض في الباك اند لا في الواجهة وحدها** | الواجهة تجعل الحقل مطلوباً بصرياً وترفض محلياً، لكن الحارس الفعلي هو `dailyCash:closeDay`: نداء مباشر على القناة بملاحظة فارغة أو مسافات فقط يُرفض بنفس الرسالة العربية. فرق بلا تفسير مكتوب ممنوع يُحفظ بأي مسار. |
-| **الكاش الافتتاحي بقناة مستقلة عن الإقفال، ويُقفل عند الإقفال لا عند أول حفظ** | هو مُدخَل **أول** اليوم ويؤثر على "المتوقع" المعروض طوال اليوم، بينما الإقفال آخره — فربطهما بقناة واحدة كان يعني ألا يظهر أثر الكاش الافتتاحي إلا بعد فوات الأوان. أما القفل: صف اليوم قد يُنشأ ضمنياً بأول **سحبة** (لأن المفتاح الأجنبي `NOT NULL`)، فقفل الحقل عند "أول حفظ للصف" كان سيقفله قبل أن يكتبه الموظف أصلاً. اللحظة الحقيقية التي لا رجعة فيها هي الإقفال، وعندها بالضبط يُقفل — ومعه السحوبات وإعادة الإقفال. |
-| **قناة السحب داخل `db.transaction(...)` رغم أنها تبدو `INSERT` واحداً** | ليست واحداً: `cash_withdrawals.daily_cash_count_id` عمود `NOT NULL` بمفتاح أجنبي، فالسحبة الأولى باليوم تتطلب إنشاء صف `daily_cash_counts` أولاً ثم إدراج السحبة — عمليتان على جدولين. فشل الثانية بعد نجاح الأولى كان سيخلّف صف يوم فارغاً لا معنى له. |
-| **`ON CONFLICT(count_date)` upsert بنفس نمط `settings.ipc.ts`** | فتح جرد اليوم وحفظه أكثر من مرة قبل الإقفال النهائي (تعديل الكاش الافتتاحي، إضافة سحبة، ثم أخرى) لا يُنشئ صفاً ثانياً لنفس اليوم — قيد `count_date UNIQUE` هو الحارس، والـ upsert هو المسار الطبيعي. |
+| **الجلسة تُفتح صراحةً ولا تُنشأ ضمنياً** | `dailyCash:openDay` وحدها تنشئ الصف، وتشترط اسم تاريخ اليوم وعدم وجود جلسة مفتوحة أو صف سابق بنفس التاريخ. السحب وتعديل الافتتاحي يرفضان أي جرد غير مفتوح. |
+| **جلسة واحدة مفتوحة حتى لو عبرت منتصف الليل** | `recordTransaction` يربط الحركة بمعرّف الجلسة النشطة، والفهرس الجزئي `idx_daily_cash_one_open` يمنع جلستين مفتوحتين معاً. |
+| **التعديل التاريخي لا يعيد فتح الجرد** | `updateClosedDay` يعيد حساب المتوقع والفروقات ويحفظ آخر محرر ووقت التعديل، مع إبقاء `closed_at` والحركات كما هي. |
 | **المتوقع لا يُخزَّن قبل الإقفال** | `expected_cash`/`expected_visa` تبقيان `NULL` حتى الإقفال، ويُحسبان لحظياً عند كل قراءة. لو خُزِّنا مبكراً لصارا يكذبان على أنفسهما مع كل فاتورة جديدة تُسجَّل بعدهما. لحظة الإقفال هي الوحيدة التي يصير فيها المتوقع لقطة مؤرشفة يُقارَن بها الفعلي. |
 | **`roundMoney` مستوردة من `sales.ipc.ts`** | لا نسخة جديدة — نفس ما تفعله كل تقارير `reports.ipc.ts`. الأعمدة `REAL`، وكل مبلغ يمر من هنا (المتوقع، السحوبات، الفعلي، الفرق) حتى لا يظهر فرق وهمي بقيمة `0.0000001` يُفعّل إلزامية الملاحظة بلا سبب. |
 | **السحوبات تُطرح من الكاش وحده** | الفيزا لا تُسحب من درج نقد؛ لا علاقة لها بـ `cash_withdrawals` إطلاقاً، فالمعادلتان مستقلتان تماماً كل عملة على حدة. |
 
 ### `electron/main/ipc/dailyCash.ipc.ts`
-مسجَّل من `ipc/index.ts` عبر `registerDailyCashIpc(db)` بنفس نمط باقي `register*Ipc`. كل القنوات ملفوفة بـ `handleIpc`، والثلاث الكاتبة منها تنفّذ جسمها كاملاً داخل `db.transaction(...)`.
+مسجَّل من `ipc/index.ts` عبر `registerDailyCashIpc(db)` بنفس نمط باقي `register*Ipc`. كل القنوات ملفوفة بـ `handleIpc`، وقنوات الكتابة تنفّذ جسمها داخل `db.transaction(...)`.
 
 يصدّر `CashWithdrawal`, `DailyCashCount`, `DailyCashMovement`, `DailyCashSummary`, `CreateWithdrawalData`, `CloseDailyCashData` — تستوردها وتعيد تصديرها `preload/index.ts`.
 
-**كل القنوات الأربع ترجع `DailyCashSummary` كاملة ومحدَّثة** (لا الصف المعدَّل فقط)، فالشاشة تعيد الرسم فوراً بأرقام محسوبة بالسيرفر بدون طلب ثانٍ — نفس ما تفعله قنوات `maintenance:*`.
+قنوات القراءة الثلاث هي `getSummary`, `getActiveSummary`, و`getLatestSummary`. قنوات الكتابة الست هي `openDay`, `setOpeningCash`, `addWithdrawal`, `deleteWithdrawal`, `closeDay`, و`updateClosedDay`; كل قناة كتابة ترجع `DailyCashSummary` محدَّثة.
 
 #### **`computeDailyCashSummary(db, date): DailyCashSummary`** — الدالة المصدَّرة
 دالة واحدة مغلَّفة وقابلة للاختبار بمعزل عن `ipcMain` (نفس نمط `compute*Report` بـ `reports.ipc.ts`)، وهي **المكان الوحيد بالمشروع الذي تُحسب فيه معادلة "المتوقع"**:
@@ -1084,19 +1134,19 @@ A renderer-only screen — **there is no `invoices.ipc.ts`**, it composes the ex
 فيزا متوقعة      = مبيعات فيزا − مرتجعات فيزا + تسليمات صيانة فيزا        (بلا خصم سحوبات)
 ```
 
-مصدر الحدود الستة هو استعلام واحد على `transactions` مفلتر بـ `date(created_at) = ?` ومجمَّع بـ `GROUP BY type, payment_method` — **نفس مرجع التاريخ المستخدم بكل تقارير `reports.ipc.ts`** (`date(created_at)`)، فلا مرجع تاريخ جديد يدخل المشروع من هنا. السحوبات تُجمَع بالمفتاح الأجنبي `daily_cash_count_id` لا بمقارنة تاريخ.
+مصدر الحدود الستة هو استعلام واحد على `transactions` مفلتر بـ `daily_cash_count_id = ?` ومجمَّع بـ `GROUP BY type, payment_method`. فقط عند قراءة تاريخ لا يملك صف جرد يُستخدم fallback تاريخي للحركات القديمة ذات `daily_cash_count_id IS NULL`.
 
 #### **`dailyCash:getSummary(date)`** → `DailyCashSummary`
 قراءة صرفة: التاريخ، الكاش الافتتاحي المحفوظ إن وُجد، المتوقع (كاش/فيزا) محسوباً لحظياً، تفصيل الحركة الستة، قائمة السحوبات ومجموعها، `isClosed`، والصف المحفوظ `count` بفروقه وملاحظته إن كان اليوم مُقفلاً (`null` إذا لم يُلمَس اليوم أصلاً). **لا تنشئ ولا تعدّل أي صف** — تصفّح يوم قديم لا يولّد له صفاً فارغاً.
 
-#### **`dailyCash:setOpeningCash(date, openingCash)`** → `DailyCashSummary`
-upsert على `count_date`. يرفض يوماً مُقفلاً، ويرفض قيمة غير رقمية أو سالبة (`BusinessError`). القيمة تُمرَّر عبر `roundMoney`.
+#### **`dailyCash:openDay(date, data)` / `setOpeningCash(date, openingCash)`** → `DailyCashSummary`
+`openDay` يفتح جلسة اليوم صراحةً مع `opened_by/opened_at`; `setOpeningCash` يعدّل جلسة مفتوحة موجودة فقط. كلاهما يتحقق من المبلغ ويقرّبه.
 
 #### **`dailyCash:addWithdrawal(date, data)`** → `DailyCashSummary`
 `data` هي `{ amount, reason? }`. داخل `db.transaction(...)`:
 1. يرفض يوماً مُقفلاً، ويرفض `amount` غير رقمي أو `<= 0` برسالة `مبلغ السحب لازم يكون رقم أكبر من صفر`.
-2. `ensureDayRow` — ينشئ صف اليوم إن لم يوجد **دون المساس بـ `opening_cash` المحفوظ** (`ON CONFLICT DO NOTHING`).
-3. يُدرج صف `cash_withdrawals` بالمبلغ المقرَّب والملاحظة (`NULL` إن كانت فارغة أو مسافات).
+2. يرفض السحب إذا تجاوز الكاش المتوقع الموجود بالدرج.
+3. يُدرج صف `cash_withdrawals` مرتبطاً بمعرّف الجلسة المفتوحة. `deleteWithdrawal` يحذف سحبة من نفس الجلسة فقط ثم يعيد الحساب.
 
 #### **`dailyCash:closeDay(date, data)`** → `DailyCashSummary`
 `data` هي `{ opening_cash, actual_cash, actual_visa, note?, closed_by? }`. داخل `db.transaction(...)`:
@@ -1106,6 +1156,8 @@ upsert على `count_date`. يرفض يوماً مُقفلاً، ويرفض قي
 4. **إذا كان أي من الفرقين ≠ صفر و`note` فارغة/مسافات → `BusinessError('في فرق بالجرد - لازم تكتب ملاحظة تفسّر الفرق قبل الحفظ')` قبل أي كتابة.**
 5. يكتب المتوقع والفعلي والفرق والملاحظة و`closed_by` و`closed_at = datetime('now')`.
 
+بعد نجاح المعاملة، يشغّل `runBackup(db, 'auto')` كنسخة تلقائية إضافية بعد الإقفال. فشل النسخة يُسجَّل في السجل/الـ console ولا يلغي الإقفال.
+
 أي فشل بأي خطوة يُرجِع كل شيء: لا كاش افتتاحي معدَّل، ولا إقفال.
 
 ### `src/pages/DailyCash/DailyCash.tsx` / `.css`
@@ -1113,12 +1165,12 @@ upsert على `count_date`. يرفض يوماً مُقفلاً، ويرفض قي
 
 **🔒 لا يوجد أي حساب لـ"المتوقع" في هذا الملف.** كل الأرقام تصل جاهزة من `dailyCash:getSummary`، وبعد كل عملية كتابة تُستبدل حالة الشاشة بالـ `DailyCashSummary` العائدة من نفس القناة — فالمعروض دائماً هو المحسوب بالسيرفر لا نسخة موازية. الاستثناء الوحيد هو **عرض** الفرق قبل الحفظ (طرح بسيط بين ما كتبه المستخدم والمتوقع القادم من الباك اند)، والقيمة المخزَّنة يعيد الباك اند حسابها من جديد وقت الإقفال.
 
-- **اختيار التاريخ**: `<input type="date">` افتراضه اليوم بالتوقيت **المحلي** (بناء يدوي لـ `YYYY-MM-DD` لا `toISOString` الذي يحوّل لـ UTC فينزاح اليوم) — نفس مرجع `DateRangeFilter` بشاشات التقارير. تغيير التاريخ يعيد ضبط الشاشة بالكامل.
-- **الكاش الافتتاحي**: حقل + زر حفظ مستقل، مع سطر تلميح يشرح أثره. بعد الإقفال يتحول لسطر عرض فقط.
+- **اختيار التاريخ**: محفوظ عبر `usePersistedState`. تاريخ اليوم غير الموجود يعرض نموذج فتح الجرد؛ الجرد المفتوح يبقى قابلاً للوصول عبر زر حتى عند تصفح تاريخ آخر.
+- **الكاش الافتتاحي**: يدخل مع فتح الجلسة، ويبقى قابلاً للتصحيح أثناء الفتح. بعد الإقفال يتحول لسطر عرض، ويمكن دخول وضع تعديل تسوية تاريخية صريح.
 - **المتوقع**: بطاقتان (كاش/فيزا) + **جدول تفصيل من خمسة صفوف** (الكاش الافتتاحي، مبيعات، مرتجعات، تسليمات صيانة، سحوبات) يُظهر من أين جاء الرقم بدل مجموع واحد بلا مصدر — الصفوف المطروحة بالسالب وبلون `--color-danger`. يتحدّث لحظياً مع كل سحبة جديدة.
 - **سحوبات الكاش**: نموذج صغير (مبلغ + ملاحظة اختيارية) بنفس نمط نماذج المشروع مع validation محلي (مبلغ موجب)، وجدول بالسحوبات (`formatDateTime` + `formatCurrency`) وصف مجموع.
 - **الإقفال**: حقلا الفعلي (كاش/فيزا)، بطاقتا الفرق تتحوّلان لـ `--color-danger` عند أي فرق ≠ صفر، شريط تحذير بـ `--color-warning`، وحقل الملاحظة يصير مُعلَّماً "(إلزامية)" بحدّ تحذيري. الحفظ يمر عبر `ConfirmDialog` المشترك برسالة تذكر الأرقام والفروق وتنبّه أن اليوم يُقفل نهائياً — **ولا يُستدعى `dailyCash:closeDay` إلا بعد التأكيد**، نفس نمط تسليم الصيانة.
-- **بعد الإقفال**: كل النماذج تختفي ويظهر ملخص للقراءة فقط (المتوقع/الفعلي/الفرق لكل عملة + الملاحظة) مقروءاً من الصف المحفوظ لا محسوباً من جديد، مع شارة `مُقفل - <التاريخ والوقت>` بجانب حقل التاريخ.
+- **بعد الإقفال**: يظهر الملخص المحفوظ وزر تعديل تاريخي؛ التعديل يعيد حساب المتوقع والفروق ويحفظ `edited_by/edited_at` ولا يعيد فتح الجلسة.
 - كل التنسيق عبر `formatCurrency`/`formatDate`/`formatDateTime`، وكل الألوان من متغيرات `theme.css` (**لم يُضَف أي متغيّر لون جديد** — `--color-danger` و`--color-warning` كانا موجودين). الإشعارات عبر `useToast`، وفك `IpcResult` عبر `unwrapOrThrow`.
 
 ### Test coverage
@@ -1143,7 +1195,7 @@ upsert على `count_date`. يرفض يوماً مُقفلاً، ويرفض قي
 **`e2e-temp.cjs` أُعيد تشغيله بعد هذه الوحدة: 91/91 لا يزال ناجحاً** (الوحدة لمست `ipc/index.ts` و`preload/index.ts` المشتركين، فالتأكد من عدم انكسار المسجَّل سابقاً جزء من التحقق).
 
 ## Backup System
-نظام النسخ الاحتياطي لقاعدة البيانات: **نسخة تلقائية واحدة كل يوم عند إقلاع التطبيق + زر نسخ يدوي**، كل تشغيل ينسخ إلى **مقصدين مستقلين**: مجلد محلي تحت `userData` ونسخة ثانية داخل مجلد OneDrive المحلي على الجهاز. يملك جدول `backups_log` (الموجود في `schema.sql` منذ اليوم الأول المشترك، أُضيف له عمودان — انظر أدناه).
+نظام النسخ الاحتياطي لقاعدة البيانات: نسخة تلقائية يومية عند الإقلاع، نسخة تلقائية إضافية بعد إقفال الجرد، وزر نسخ يدوي. كل تشغيل ينسخ إلى مقصدين مستقلين: مجلد محلي ووجهة ثانوية/OneDrive. شاشة الإعدادات تدعم أيضاً تصدير ملف قاعدة كامل واستيراد ملف مع تحقق ونسخة أمان وإعادة تشغيل.
 
 الفكرة بسطر واحد: صاحب المحل ما بيقدر يخسر بياناته لأن التطبيق نفسه بيعمل النسخة بلا ما يتذكرها حدا، وكل محاولة — نجحت أو فشلت — مكتوبة بصف يقدر يشوفه بالواجهة.
 
@@ -1170,42 +1222,55 @@ upsert على `count_date`. يرفض يوماً مُقفلاً، ويرفض قي
 | **`db.backup(path)` من better-sqlite3، لا نسخ ملف خام** | القاعدة تعمل بوضع WAL (`connection.ts`). نسخ `shop.db` وحده ينتج ملفاً ناقصاً (آخر المعاملات لا تزال في `-wal`)، ونسخ الثلاثة (`db`/`-wal`/`-shm`) ينتج لقطة **غير متسقة** لأنها تُنسخ في لحظات مختلفة والكتابة جارية. `db.backup` هي الطريقة الموثَّقة للحصول على نسخة متسقة أثناء تشغيل قاعدة WAL — تمر على صفحات القاعدة بلقطة واحدة وترجع `Promise`. مُتحقَّق منه فعلياً: صف كُتب **قبل** النسخة موجود داخلها، وصف كُتب **بعدها** غير موجود. |
 | **النسخة الناتجة تُحوَّل لوضع `DELETE` وتُفحص بـ `integrity_check` فور إنشائها (`finalizeAndVerify`)** | `db.backup` تنسخ الصفحات كما هي فترث النسخة وضع WAL، ما يعني أن أول فتح لها يولّد `-wal` و`-shm` بجانبها — وملف نسخة احتياطية يجب أن يكون **ملفاً واحداً مكتفياً بذاته** يُنسخ على OneDrive أو فلاشة بلا مرافقات. التحويل لا يؤثر على الاستعادة لأن `connection.ts` يضبط WAL بنفسه عند فتح `shop.db`. و`integrity_check` يجعل النسخة **تتحقق من نفسها**: نسخة تالفة تُسجَّل فشلاً صريحاً بدل أن تبقى "ناجحة" حتى يوم الحاجة إليها. وأي فشل في هذه المرحلة (أو في `db.backup` نفسها) **يحذف الملف الناقص** قبل رمي الخطأ، فلا يبقى في مجلد النسخ ملف باسم وحجم صحيحين يبدو نسخة صالحة والسجل يقول إنه فشل. |
 | **نسخة OneDrive نسخٌ خام (`copyFileSync`) للملف المحلي، لا `db.backup` ثانية** | الملف المحلي بعد `finalizeAndVerify` لقطة ثابتة لا أحد يكتب عليها وبلا `-wal`، فالنسخ الخام آمن هنا وأسرع ويضمن تطابق الملفين بايت ببايت. الفرق الجوهري: نسخ خام لملف **حي** خطأ، ونسخ خام للقطة **جاهزة** صحيح. |
+| **🐛→✅ (يوم 8) `copyToOneDrive` صارت تمرّ باسم الوجهة عبر `uniqueFilePath` كمان، لا `path.join` خام بالاسم المحلي** | خلل كامن سابق انكشف أثناء تشديد `backup-verify.cjs`: تشغيلات يدوية متتالية سريعة (نفس الثانية) تجعل `pruneOldBackups` يحذف ملفاً محلياً قديماً **أثناء** الحلقة نفسها، فيتحرَّر اسمه، وتشغيل لاحق بنفس الثانية يأخذ **نفس الاسم** محلياً. بلا حماية بجهة OneDrive، هذا الاسم المُعاد استخدامه كان يدعس صمتاً على ملف OneDrive **أقدم** صفه لسا موجود بـ`backups_log` (لسا ما اتنظَّف)؛ وحين يتنظَّف ذاك الصف القديم لاحقاً يُحذف الملف الفعلي - الذي صار محتواه الآن نسخة **أحدث** يُفترض الاحتفاظ بها - فتختفي نسخة "محتفَظ بها" من القرص صمتاً رغم أن صفها بالسجل سليم تماماً. نفس حل الجهة المحلية بالضبط: لا تكتفِ باسم مطابق للملف المحلي، بل تحقّق من عدم وجوده أولاً بمجلد الوجهة. |
 | **فشل النسخة المحلية يُسجَّل معه صف OneDrive فاشل بسبب صريح** | نسخة OneDrive نسخةٌ من الملف المحلي، فبلا ملف محلي لا شيء يُنسخ. يُكتب الصف رغم ذلك (`ما انعملت نسخة OneDrive لأن النسخة المحلية نفسها فشلت`) حفاظاً على قاعدة "كل تشغيل صفّان"، وحتى لا يختفي المقصد من السجل بصمت فيظن القارئ أنه لم يُحاوَل. |
 | **معيار "نسخة اليوم موجودة" = نسخة **محلية** **تلقائية** ناجحة اليوم** | لو اشتُرط نجاح OneDrive أيضاً، لصار جهاز بلا OneDrive يعيد النسخ كل إقلاع بلا فائدة. ولو أُسقط شرط `backup_type='auto'` لصارت نسخة يدوية واحدة تُلغي النسخة التلقائية لليوم. `date('now')` هو نفس مرجع التاريخ في كل المشروع. |
 | **اسم الملف بالثانية + لاحقة رقمية عند التعارض (`uniqueFilePath`)** | الطابع الزمني بدقة الثانية يعني أن نسختين في الثانية نفسها (ضغط "نسخ الآن" مرتين بسرعة) كانتا ستدعسان بعضهما بصمت فيبقى صفّان بالسجل يشيران لملف واحد. اللاحقة (`...-1.db`) تضمن أن كل صف له ملفه. |
 | **رسالة الفشل المخزَّنة عربية للمستخدم لا نص تقني** | جدول السجل معروض بالواجهة مباشرة، فتُطبَّق قاعدة `helpers.ts` نفسها: رسائل `BusinessError` تُحفظ كما هي، وأي خطأ غير متوقع يُحفظ برسالة عامة ويُطبع خاماً في `console.error` للفني. |
 | **`electron/main/backup.ts` منفصل عن `ipc/backup.ipc.ts`** | المنطق يُستدعى من مسارين: قناة IPC يدوية **و**الإقلاع التلقائي في `index.ts` — و`ipcMain.handle` لا يمكن مناداته من موديول آخر في الـ main process. نفس نمط `electron/main/utils/warranty.ts`: المنطق القابل لإعادة الاستخدام خارج `ipc/`، وملف `ipc/` غلاف رفيع فوقه بلا أي منطق نسخ. |
+| **🔁 (يوم 7) سياسة تنظيف (`pruneOldBackups`) — حذف ملف لا حذف صف** | كانت الملفات تتراكم بلا حد بـ`userData/backups` وOneDrive (فجوة موثَّقة سابقاً بـ"Recommended Next Steps"). بعد كل تشغيل ناجح، يحتفظ كل مقصد بآخر `retentionCount()` (افتراضياً 30) نسخة ناجحة على القرص **لحاله** — نفس استقلالية المقصدين بكل مكان آخر بالملف. الأقدم من ذلك: يُحذف ملفها الفعلي (`fs.rmSync`)، ويُصفَّر `file_path` بصفها بـ`backups_log` إلى `NULL` — **الصف نفسه يبقى** كأرشيف (القرار الصريح بين "حذف الصفوف أو إبقائها كسجل" المطروح سابقاً: أُبقيت). `backup:getHistory`/شاشة الإعدادات أصلاً يتعاملان مع `file_path: null` (نفس حالة صف فاشل) فما احتاج الأمر أي تعديل بالواجهة. أي خطأ حذف (ملف مقفول...) يُبلَع ويكمل للصف التالي - تنظيف "أفضل جهد" لا يجوز أن يُفشل نسخة اليوم. |
+| **🔁 (يوم 8) مساران مخصَّصان يدوياً من شاشة الإعدادات (`backup_local_dir`/`backup_onedrive_dir` بجدول `settings`)** | كانت النقطة المفتوحة الوحيدة المتبقية بـ"Recommended Next Steps": مستخدم نقل مجلد OneDrive لمسار غير قياسي بلا ضبط متغيّر بيئة كان يرى النسخة المحلية تنجح وOneDrive يفشل دائماً. كل مقصد له الآن مفتاح `settings` اختياري يُقرأ لحظة كل نسخة (`localBackupsDir(db)`/`oneDriveTargetDir(db)`) — لو موجوداً يُستخدم **مباشرة كمسار الحفظ نفسه بلا مجلد فرعي إضافي** (بعكس الافتراضي: `userData/backups` محلياً، و`<OneDrive>/FatoohElectronics/backups` للمقصد الآخر)، لأنه المسار الذي اختاره المستخدم صراحةً كوجهة. مجلد مخصَّص محذوف من القرص لاحقاً (قرص خارجي انفصل مثلاً) يُسجَّل **فشلاً واضحاً** (`assertExistingDirectory`) لا إعادة إنشاء مجلد فارغ بصمت بمسار قد يكون غير مقصود. `FATOOH_ONEDRIVE_DIR` (تجاوز الاختبار) يبقى له **الأولوية القصوى** فوق الإعداد المخصَّص، فسكربت التحقق يبقى يعمل بلا أي تغيير بمنطقه. |
+| **🔁 (يوم 8) نسخة تلقائية إضافية تُطلَق فور إقفال جرد اليوم، بمعزل عن `hasSuccessfulAutoBackupToday`** | النسخة التلقائية عند الإقلاع تصير صباحاً غالباً **قبل** أي بيع/صيانة، فلا تحمي فعلياً حركة اليوم. `dailyCash:closeDay` (`electron/main/ipc/dailyCash.ipc.ts`) صار يستدعي `runBackup(db, 'auto')` مباشرة (بلا `await`، أخطاؤها مبلوعة بالكامل) فور نجاح الإقفال — **بلا** المرور بـ`runAutoBackupIfNeeded`/`hasSuccessfulAutoBackupToday`، لأن `assertNotClosed` أصلاً يمنع إقفال نفس اليوم مرتين، فهذا الاستدعاء يصير مرة واحدة بالضبط لكل يوم يُقفل بغض النظر عن نسخة الإقلاع. النتيجة: يوم فيه إقفال جرد قد يحمل **صفّين auto** بـ`backups_log` (إقلاع + إقفال)، وهذا مقصود لا خطأ. |
 
 ### `electron/main/backup.ts`
 - **مسار النسخ المحلي**: `app.getPath('userData')/backups/` دائماً — حتى في وضع التطوير حيث `shop.db` في جذر المشروع (`connection.ts` يفرّق بين المسارين بـ `app.isPackaged`)، لأن `userData` هو المجلد المضمون بقاءه بعد التحديث أو إعادة التثبيت. اسم الملف: `shop-backup-YYYY-MM-DD_HH-mm-ss.db` بالتوقيت المحلي.
 - **مسار OneDrive**: يُجرَّب بالترتيب `%OneDrive%` ← `%OneDriveConsumer%` ← `%OneDriveCommercial%` ← `os.homedir()/OneDrive`، وأول مسار **موجود فعلاً كمجلد** يفوز؛ وإلا `BusinessError` برسالة عربية. النسخة تُوضع في مجلد فرعي خاص بالتطبيق: `<OneDrive>/FatoohElectronics/backups/` (بالإنجليزية عمداً لتفادي مشاكل ترميز أسماء المجلدات في مزامنة OneDrive).
   - **`FATOOH_ONEDRIVE_DIR`**: متغيّر بيئة يتجاوز كل المرشحين ويصير المسار الوحيد بلا رجوع — موجود **للتحقق فقط** (نفس سابقة `AUTH_LOCKOUT_DURATION_MS` في `auth.ipc.ts`)، ليتمكن سكربت التحقق من محاكاة وجود OneDrive وغيابه. يُقرأ لحظة كل استدعاء لا لحظة الاستيراد، فيمكن تغييره بين تشغيل وآخر. غير مضبوط في الإنتاج.
-- **`runBackup(db, type)`** → `BackupRunResult { type, local, onedrive, history }` — نقطة الدخول الوحيدة، يستدعيها المساران اليدوي والتلقائي. يعيد السجل المحدَّث ضمن النتيجة فلا يحتاج الـ renderer نداءً ثانياً بعد "نسخ الآن".
+- **`runBackup(db, type)`** → `BackupRunResult { type, local, onedrive, history }` — نقطة الدخول الوحيدة، يستدعيها المساران اليدوي والتلقائي. يعيد السجل المحدَّث ضمن النتيجة فلا يحتاج الـ renderer نداءً ثانياً بعد "نسخ الآن". بعد تسجيل صفّي المقصدين، يستدعي `pruneOldBackups(db, destination)` لكل مقصد **نجح فقط** — انظر سطر التنظيف بجدول Design decisions أعلاه.
+- **`pruneOldBackups(db, destination)`** — يحذف ملفات النجاحات الأقدم من `retentionCount()` (`FATOOH_BACKUP_RETENTION_COUNT` تجاوز **للتحقق فقط**، نفس نمط `FATOOH_ONEDRIVE_DIR`) ويصفّر `file_path` لصفوفها. لا يُصدَّر لـ`preload` - داخلي بالكامل لـ`backup.ts`.
 - **`getBackupHistory(db, limit?)`** → `BackupHistory { entries, lastLocalSuccessAt, lastOneDriveSuccessAt }`. الافتراضي 10 والحد الأقصى 200. **"آخر نجاح" يُقرأ باستعلام مستقل على الجدول كله لا من `entries` المقصوصة**، وإلا اختفى "آخر نسخة ناجحة" من الواجهة لمجرد أن آخر عشر محاولات كلها فاشلة.
-- **`hasSuccessfulAutoBackupToday(db)`** و**`runAutoBackupIfNeeded(db)`** — الثانية ترجع `null` إذا اليوم مغطّى، وتبتلع كل أخطائها داخلياً (`console.error`) فلا ترمي للأعلى إطلاقاً: النسخ الاحتياطي لا يجوز أن يوقف التطبيق.
-- يصدّر `BackupType`, `BackupDestination`, `BackupStatus`, `BackupLogEntry`, `BackupAttemptResult`, `BackupHistory`, `BackupRunResult` — مستوردة ومُعاد تصديرها من `preload/index.ts`.
+- **`hasSuccessfulAutoBackupToday(db)`** و**`runAutoBackupIfNeeded(db)`** — الثانية تغطي نسخة الإقلاع اليومية. مسار الإقفال يستدعي `runBackup(db, 'auto')` مباشرةً لأنه نسخة ثانية مقصودة لنهاية الجلسة، لا إعادة استخدام لشرط نسخة الإقلاع.
+- **🔁 (يوم 8) `getBackupPathsConfig(db)`** → `BackupPathsConfig { local, onedrive }` — قراءة صرفة لحالة مساري الوجهتين الحاليين (المسار المخصَّص المحفوظ إن وُجد، المسار الفعلي، ورسالة عربية إن تعذّر الوصول له حالياً)، بلا تنفيذ أي نسخة. **`setBackupDestinationDir(db, destination, dir)`**/**`clearBackupDestinationDir(db, destination)`** — حفظ/مسح المسار المخصَّص بجدول `settings` (`backup_local_dir`/`backup_onedrive_dir`)؛ لا تحقق من وجود المجلد بالحفظ لأنه جاء من `dialog.showOpenDialog` أصلاً، والتحقق الفعلي وقت الاستخدام.
+- يصدّر `BackupType`, `BackupDestination`, `BackupStatus`, `BackupLogEntry`, `BackupAttemptResult`, `BackupHistory`, `BackupRunResult`, `BackupPathsConfig` — مستوردة ومُعاد تصديرها من `preload/index.ts`.
 
 ### `electron/main/ipc/backup.ipc.ts`
-غلاف رفيع بقناتين، مسجَّل عبر `registerBackupIpc(db)` في `ipc/index.ts`:
+غلاف رفيع بسبع قنوات، مسجَّل عبر `registerBackupIpc(db)` في `ipc/index.ts`:
 - **`backup:runNow()`** → `BackupRunResult` — نسخة يدوية فورية (`type = 'manual'`).
 - **`backup:getHistory(limit?)`** → `BackupHistory` — قراءة صرفة.
+- **🔁 (يوم 8) `backup:getPathsConfig()`** → `BackupPathsConfig` — قراءة صرفة لحالة مساري الوجهتين.
+- **🔁 (يوم 8) `backup:chooseDestinationDir(destination)`** → `BackupPathsConfig` — القناة الوحيدة هنا التي تلمس `dialog` (نفس نمط `reports:exportPdf`/`exportExcel`): تفتح `dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] })`، وتحفظ المسار المختار عبر `setBackupDestinationDir` إن لم يُلغَ الحوار.
+- **🔁 (يوم 8) `backup:resetDestinationDir(destination)`** → `BackupPathsConfig` — يمحي المسار المخصَّص فيرجع المقصد لسلوكه الافتراضي.
+- **`backup:exportToFile()`** → `FilePickerResult` — يفتح حوار حفظ ويستخدم `db.backup()` لإنشاء ملف مستقل مع `integrity_check`.
+- **`backup:importFromFile()`** → `FilePickerResult` — يفتح حوار ملف، يتحقق من SQLite والجداول الأساسية، يأخذ نسخة أمان، يستبدل `shop.db`، ثم يعيد تشغيل التطبيق. المنطق الفعلي في `electron/main/restore.ts`.
 
 ### الإقلاع التلقائي — `electron/main/index.ts`
 `createWindow()` صارت ترجع `BrowserWindow` بدل `void`، وتُستدعى `runAutoBackupIfNeeded(db)` من `win.webContents.once('did-finish-load')` **بلا `await`** — فلا تؤخّر الإقلاع ولا تؤجّل ظهور الواجهة. التسجيل على النافذة الأولى فقط (خارج `createWindow`) حتى لا يعيد حدث `activate` تشغيله بلا داعٍ.
 
-### Frontend — `src/components/BackupModal.tsx` / `.css` + زر في `MainLayout`
-**قرار المكان: مودال من الشريط الجانبي، لا صفحة بمسار خاص ولا بند تنقّل سادس.** لا توجد شاشة إعدادات في المشروع أصلاً (الخيار الأول المقترح)، والنسخ الاحتياطي عملية صيانة على مستوى النظام كله لا وحدة وظيفية مثل المخزون والمبيعات — فوضعه كبند تنقّل يضعه في مرتبة الوحدات وهو ليس منها. في الشريط الجانبي (زر `sidebar__backup` أسفل الشريط فوق زر الخروج، بمظهر ثانوي) يصله الموظف من **أي شاشة** بضغطة، بلا `Route` جديد ولا تغيير في بنية الصفحات.
+### Frontend — قسم "النسخ الاحتياطي" بشاشة `/settings` (`src/pages/Settings/Settings.tsx`)
+**🔁 تحديث (يوم 8): انتقل من مودال الشريط الجانبي لقسم داخل شاشة إعدادات حقيقية.** القرار الموثَّق سابقاً (مودال لا صفحة، لأن "لا توجد شاشة إعدادات بالمشروع أصلاً") انتفى شرطه: أُضيفت شاشة `/settings` (انظر قسم **Settings Page** أدناه) تجمع الحساب (خروج + تغيير كلمة السر) والنسخ الاحتياطي معاً - فعاد النسخ الاحتياطي لمكانه الطبيعي كقسم إعدادات نظام لا بند تنقّل مستقل ولا مودال منفصل. `src/components/BackupModal.tsx`/`.css` والزر `sidebar__backup` **حُذفا بالكامل**؛ منطق العرض (البطاقتان، جدول المحاولات، أزرار النسخ) انتقل كما هو لملف الصفحة الجديد مع إبقاء كل أصناف CSS (`backup__*`) بلا تغيير حتى لا يلزم تحديث أي مكان آخر بالمشروع كان يعتمد عليها (أهمها `backup-verify.cjs`).
 
-- مبني بالكامل فوق `Modal` و`Badge` المشتركين — **لا مكوّن جديد يكرر موجوداً**. الإشعارات عبر `useToast`، وكل التواريخ عبر `formatDateTime`، وفك `IpcResult` عبر `unwrapOrThrow`، وكل الألوان من متغيرات `theme.css` (**لم يُضَف أي متغيّر لون جديد**).
+- مبني فوق `Badge` المشترك فقط الآن (لا `Modal`، لأنه قسم صفحة لا نافذة منبثقة) — **لا مكوّن جديد يكرر موجوداً**. الإشعارات عبر `useToast`، وكل التواريخ عبر `formatDateTime`، وفك `IpcResult` عبر `unwrapOrThrow`، وكل الألوان من متغيرات `theme.css` (**لم يُضَف أي متغيّر لون جديد**).
 - **بطاقتان**: آخر نسخة محلية ناجحة وآخر نسخة OneDrive ناجحة — **كل مقصد لحاله**، فيظهر فوراً أن المحلي شغّال حتى لو OneDrive متوقف.
 - **زر "نسخ الآن"** بحالة تحميل (`جارٍ النسخ...` + `disabled`)، ويحدّث الجدول من نتيجة النداء نفسه.
-- **جدول آخر 10 محاولات**: التاريخ والوقت / النوع (تلقائي-يدوي) / الوجهة (محلي-OneDrive) / الحالة بـ `Badge` (`success` أو `danger`). **سبب الفشل يُعرض بسطر بعرض الجدول كله تحت صفه** (`backup__error-row`) لا في عمود خامس ضيق: هو النص الوحيد الطويل والوحيد الذي يجب أن يُقرأ كاملاً، وعمود خامس كان يضغط بقية الأعمدة أو يُخرج شريط تمرير أفقي من المودال (عرض `Modal` المشترك ثابت `min(480px, 90vw)` ولم يُوسَّع لهذه الشاشة). مسار ملف النسخة الناجحة متاح في `title` الصف.
-- `src/types/backup.ts` — نسخة الـ renderer من الأشكال، مكرَّرة عن قصد لنفس سبب `src/types/dailyCash.ts`. و`BackupLog` في `src/types/models.ts` (مرآة المخطط) حُدِّث بالعمودين الجديدين و`BackupDestination`.
+- **🔁 (يوم 8) "مواقع الحفظ"**: صف لكل مقصد (`backup-paths__row`) بمساره الفعلي الحالي، شارة "مخصَّص" إن وُجد إعداد يدوي محفوظ، تحذير نصي إن تعذّر الوصول للمسار حالياً، وزرَّي "اختيار مجلد..." (`backup:chooseDestinationDir`) و"إرجاع للافتراضي" (`backup:resetDestinationDir`، يظهر فقط إن وُجد مخصَّص). `backup:chooseDestinationDir` هي القناة الوحيدة هنا التي تفتح حواراً حقيقياً بنظام التشغيل، فما بينقدر أي سكربت تحقق آلي يضغطها — `backup-verify.cjs` يختبر بدلاً منها الدوال الصرفة (`setBackupDestinationDir`/`clearBackupDestinationDir`) مباشرة من موديول `backup.ts`، والقناتين الأخريين (`getPathsConfig`/`resetDestinationDir`) عبر `window.api` كالعادة.
+- **جدول آخر 10 محاولات**: التاريخ والوقت / النوع (تلقائي-يدوي) / الوجهة (محلي-OneDrive) / الحالة بـ `Badge` (`success` أو `danger`). **سبب الفشل يُعرض بسطر بعرض الجدول كله تحت صفه** (`backup__error-row`) لا في عمود خامس ضيق: هو النص الوحيد الطويل والوحيد الذي يجب أن يُقرأ كاملاً، وعمود خامس كان يضغط بقية الأعمدة أو يُخرج شريط تمرير أفقي. الحاوية `backup__table-wrap` (`overflow-x: auto`) هي بديل `.modal__body` القديم بعد إزالة المودال.
+- **استيراد/تصدير قاعدة البيانات**: قسم مستقل تحت النسخ الاحتياطي. الاستيراد يمر عبر `ConfirmDialog` برسالة استبدال كامل قبل فتح اختيار الملف.
+- `src/types/backup.ts` — نسخة الـ renderer من الأشكال (بما فيها `BackupPathsConfig` المضافة يوم 8)، مكرَّرة عن قصد لنفس سبب `src/types/dailyCash.ts`. و`BackupLog` في `src/types/models.ts` (مرآة المخطط) حُدِّث بالعمودين الجديدين و`BackupDestination`.
 
 ### Test coverage
 **`backup-verify.cjs` (جذر المشروع) — سكربت تحقق يدوي بنفس بنية `dailycash-verify.cjs`** (تطبيق Electron فعلي، نفس `out/preload/index.js` و`out/renderer/index.html` المبنيين، نفس `runMigrations`/`registerIpcHandlers`/`backup.ts` من الكود المصدري، قاعدة بيانات ملف مؤقتة لا تلمس `shop.db`). يُحوَّل `app.getPath('userData')` لمجلد مؤقت عبر `app.setPath` فلا يلوّث بيانات التطبيق الحقيقية، ويُحاكى OneDrive بمجلدين عبر `FATOOH_ONEDRIVE_DIR`: واحد موجود وآخر غير موجود.
 
-التشغيل (بعد `npm run build`): `./node_modules/.bin/electron ./backup-verify.cjs` — النتيجة **49/49 ناجح**.
+التشغيل (بعد `npm run build`): `./node_modules/.bin/electron ./backup-verify.cjs` — النتيجة **66/66 ناجح** (49 أصلية + 6 لسياسة التنظيف يوم 7 + 11 يوم 8: مسارات مخصَّصة من الإعدادات ونسخة الإقفال التلقائية). فحص التنقّل (القسم 4) يضغط بند "الإعدادات" بالشريط الجانبي بدل زر `sidebar__backup` القديم المحذوف.
 
 أهم ما أثبته على الواجهة وقاعدة البيانات والملفات الفعلية معاً:
 - **أعمدة `backups_log` الفعلية** بعد المايغريشن تطابق الموثَّق أعلاه بلا عمود زائد، والعمودان الجديدان nullable. وقاعدة **قديمة** أُنشئ فيها الجدول بتعريفه الأصلي (بلا العمودين) أخذتهما فعلاً عبر `ADDED_COLUMNS` — أي أن الفخ الموثَّق في "Adding a column to an existing table" مُختبَر لا مفترَض.
@@ -1222,6 +1287,28 @@ upsert على `count_date`. يرفض يوماً مُقفلاً، ويرفض قي
 **تحقّق إضافي على التطبيق الحقيقي**: شُغِّل التطبيق المبني فعلياً (`electron .`) على جهاز فيه OneDrive حقيقي، فكتب عند الإقلاع صفّي `auto` ناجحين، وملفاً في `%APPDATA%/electronics-shop/backups/` وآخر في `C:\Users\<user>\OneDrive\FatoohElectronics\backups\` — أي أن كشف مسار OneDrive الحقيقي (بلا أي تجاوز بيئي) والربط في `index.ts` يعملان فعلاً لا في المحاكاة فقط. الملف الناتج `integrity_check = ok` و`journal_mode = delete`.
 
 **`e2e-temp.cjs` و`dailycash-verify.cjs` أُعيد تشغيلهما بعد هذه الوحدة: 91/91 و45/45 لا يزالان ناجحين** (الوحدة لمست `ipc/index.ts` و`preload/index.ts` و`MainLayout` المشتركين).
+
+**🔁 (يوم 7) إضافة سياسة التنظيف — 6 فحوص جديدة بنفس `backup-verify.cjs`**: `FATOOH_BACKUP_RETENTION_COUNT=3` ثم ثلاث نسخ يدوية إضافية فوق الأربع الناجحة الموجودة أصلاً. أثبتت: بالضبط 3 ملفات متبقية فعلياً على القرص لكل مقصد (محلي وOneDrive **مستقلَّين**، نفس نتيجة 3 لكليهما رغم عدد نجاحات سابق مختلف)؛ صفوف `backups_log` **لم تُحذف** (العدد الكلي زاد بالضبط 6 = 3 تشغيلات × مقصدين، ما نقص)؛ الصفوف المتبقية ضمن الحد `file_path` فيها غير `NULL` والباقي `NULL`؛ و`backup:getHistory` يرجع طبيعياً على صف مُنظَّف بلا أي كسر.
+
+## Users Module — أُضيفت يوم 7، **أُزيلت يوم 8 بطلب صريح**
+كانت هذه شاشة كاملة لإدارة حسابات الدخول (`/users`: إضافة/تفعيل/تعطيل حساب، `electron/main/ipc/users.ipc.ts`، `src/types/users.ts`، `users-verify.cjs`). أُزيلت بالكامل - لا `Route`، لا قناة IPC، لا جدول جديد كان أصلاً (كانت كلها فوق `users` الموجود من أول يوم، فلا شيء بالمخطط يحتاج تراجعاً). الحساب الوحيد الموجود اليوم هو المزروع بـ `migrate.ts` (`SEED_PASSWORD`)، ولا واجهة لإضافة حساب ثانٍ.
+
+**ما بقي من إرثها**:
+- `auth.ipc.ts`'s `login()` ما زالت تتحقق من *كل* الحسابات الفعّالة (`WHERE is_active = 1`, بلا `LIMIT 1`) لا حساب واحد فقط - لم يُرجَع هذا التعديل، لأنه صحيح ومُختبَر بغض النظر عن وجود شاشة إدارة: لو أُضيف حساب ثانٍ يدويًا لقاعدة البيانات مستقبلاً، الدخول سيتحقق منه بشكل صحيح فورًا. راجع تعليق "تعدد المستخدمين" أعلى `login()` بالكود.
+- **`users:changePassword` انتقلت إلى `auth:changePassword(id, newPassword)`** بنفس `auth.ipc.ts` - قناة واحدة فقط تغيّر كلمة سر *الحساب الحالي* (لا حساب آخر تختاره، بعكس الشاشة القديمة)، تستهلكها شاشة الإعدادات حصراً - انظر قسم **Settings Page**.
+- **`ChangePasswordModal.tsx`** انتقل مع تعديل بسيط إلى `src/pages/Settings/components/` (بدل `src/pages/Users/components/`)، ويستدعي `auth:changePassword` بدل `users:changePassword`. `NewUserModal.tsx` (إضافة حساب) **حُذف بلا بديل** - لا شاشة تحتاجه بعد إزالة `/users`.
+
+## Settings Page (يوم 8)
+أول شاشة إعدادات حقيقية بالمشروع، بمسار `/settings` (`src/pages/Settings/Settings.tsx` + `.css`) - بند ثامن وأخير بـ`NAV_ITEMS`. تجمع **الحساب** و**النسخ الاحتياطي** و**استيراد/تصدير قاعدة البيانات**.
+
+- **قسم الحساب**: اسم الحساب الحالي (`useAuth().user?.full_name`)، زر "تغيير كلمة السر" يفتح `ChangePasswordModal` (`src/pages/Settings/components/`، `user={user}` مباشرة من `useAuth()` - `AuthUser` بحقلين فقط يطابق شكل `ChangePasswordModalProps.user` الأدنى)، وزر "تسجيل خروج" (نفس منطق `handleLogout` بـ `MainLayout.tsx`: `logout()` ثم `navigate('/login')`). التغيير الفعلي يمر عبر قناة **`auth:changePassword(id, newPassword)`** بـ `auth.ipc.ts` - انظر "Users Module" أعلاه لتفاصيل انتقالها من `users:changePassword` المحذوفة.
+- **قسم النسخ الاحتياطي**: مطابق تماماً لما كان بـ `BackupModal.tsx` القديم (بطاقتان + زر نسخ فوري + جدول آخر 10 محاولات، بنفس أصناف CSS `backup__*`) مع إضافة "مواقع الحفظ" - انظر التفاصيل الكاملة بقسم **Backup System**.
+- **قسم نقل البيانات**: تصدير لقطة SQLite سليمة إلى ملف يختاره المستخدم، واستيراد يستبدل كل البيانات بعد تأكيد صريح ويعيد تشغيل التطبيق. القناتان `backup:exportToFile` و`backup:importFromFile`، والمنطق في `electron/main/restore.ts`.
+- **لا `Route` جديدة إلا `/settings` نفسها** بـ `App.tsx` (`lazy` مثل بقية الصفحات)، ولا تغيير على `ProtectedRoute`.
+- زر الخروج السريع (`sidebar__logout`) بقي أيضاً بأسفل الشريط الجانبي كما كان - قرار واعٍ لسهولة الوصول من أي شاشة بلا المرور بشاشة الإعدادات كل مرة، رغم أن الإعدادات تحوي زر خروج مكافئ له.
+
+### Test coverage
+لا سكربت تحقق مستقل لهذه الشاشة - `backup-verify.cjs` (القسم 4 فصاعداً) هو من يغطّيها فعلياً: يتنقّل إليها عبر بند "الإعدادات"، ويتحقق من كل عناصرها (البطاقتان، زر النسخ، الجدول، ومسارات الحفظ المخصَّصة) - انظر "Test coverage" بقسم Backup System. **تغيير كلمة السر وتسجيل الخروج غير مُغطَّيين آليًا حالياً** - كانا يُختبَران سابقاً عبر `users-verify.cjs` (المحذوف مع Users Module، انظر أعلاه)؛ لو أراد الفريق تغطيتهما مجدداً، مرحلة جديدة تضغط "تغيير كلمة السر" بالإعدادات وتتحقق أن الدخول اللاحق يقبل الجديدة ويرفض القديمة، بنفس أسلوب الفحوص المحذوفة.
 
 ## Dashboard (الرئيسية)
 شاشة `/dashboard` — أول شاشة يشوفها الموظف بعد الدخول، وهي **نظرة سريعة على يوم العمل الحالي فقط**: مبيعات اليوم، حالة جرد اليوم، تنبيهات المخزون، تنبيهات الصيانة، واختصارات للشاشات الأكثر استخدامًا.
@@ -1246,8 +1333,8 @@ upsert على `count_date`. يرفض يوماً مُقفلاً، ويرفض قي
 
 | الكتلة | المعروض | المصدر |
 |---|---|---|
-| **1. مبيعات اليوم** | بطاقتان: مبيعات كاش، مبيعات فيزا (عبر `formatCurrency`) | `dailyCash.getSummary(today).movement.salesCash` / `.salesVisa` |
-| **2. حالة الجرد** | `Badge` المشترك: `success` + `مُقفل` لو `isClosed`، `warning` + `مفتوح` لو لسا مفتوح؛ وزر "الذهاب للجرد اليومي" → `/daily-cash` | `dailyCash.getSummary(today).isClosed` |
+| **1. مبيعات الجرد المفتوح** | بطاقتان: مبيعات كاش وفيزا للجلسة النشطة، وأصفار إن لم توجد جلسة | `dailyCash.getActiveSummary()?.movement` |
+| **2. حالة الجرد** | `مفتوح` فقط عند وجود جلسة نشطة، وإلا `مُقفل` لآخر جلسة أو `لم يُفتح بعد` عند عدم وجود أي سجل | `dailyCash.getActiveSummary()` + `dailyCash.getLatestSummary()` |
 | **3. تنبيهات المخزون** | بطاقتا عدد: "أصناف قاربت على الانتهاء" بـ `--color-warning`، "أصناف منتهية" بـ `--color-danger`؛ أو رسالة إيجابية واحدة لو العددان صفر. وزر "عرض المخزون" → `/inventory` | `inventory.getItems({ status: 'low' }).length` و`inventory.getItems({ status: 'out' }).length` |
 | **4. تنبيهات الصيانة** | بطاقتا عدد: "طلبات جاهزة للتسليم" بـ `--color-success` (**مُبرَزة بحدّ وخلفية وسطر تلميح لما تكون > 0**)، "طلبات قيد التصليح" بلون محايد (`--color-text-muted`). وزر "عرض طلبات الصيانة" → `/maintenance` | `maintenance.getRequests({ status: 'repaired' }).length` و`maintenance.getRequests({ status: 'in_progress' }).length` |
 | **5. اختصارات سريعة** | صف من ثلاثة أزرار كبيرة: "بيع جديد" → `/sales`، "استلام جهاز صيانة" → `/maintenance`، "الجرد اليومي" → `/daily-cash` | لا بيانات — تنقّل فقط |
@@ -1275,12 +1362,12 @@ upsert على `count_date`. يرفض يوماً مُقفلاً، ويرفض قي
 - `electron` and `electron-vite` for desktop app development.
 - `react`, `react-dom`, and `react-router-dom` for the UI and routing.
 - `better-sqlite3` for local database storage.
-- `bcrypt` for password hashing.
+- `bcrypt` (v6، N-API) for password hashing — لا يحتاج `electron-rebuild` (انظر "Performance & Security Hardening").
 - `exceljs` for building `.xlsx` files in the renderer (reports Excel export — see "Reports Module — Shared Foundation").
 - `electron-builder` for packaging the app.
 
 ## Important Notes
-- Authentication is local and stored in SQLite. الدخول يتطلب **كلمة سر فقط**، ويُتحقق منها مقابل الحساب الفعّال (`is_active = 1`) بجدول `users` عبر bcrypt.
+- Authentication is local and stored in SQLite. الدخول يتطلب **كلمة سر فقط** (بلا اسم مستخدم)، ويُتحقق منها مقابل **كل** الحسابات الفعّالة (`is_active = 1`) بجدول `users` عبر bcrypt - أول تطابق يحدّد هوية الداخل (انظر "Users Module" و"🔁 تحديث (يوم 7)" أسفل Security incident).
 - `migrate.ts` seeds a default row (password `admin123`) into the `users` table on first run — وهذه هي كلمة السر الفعلية لدخول التطبيق.
 
 ### 🔐 Security incident — تجاوز مصادقة كامل (اكتُشف وأُصلح 2026-07-27)
@@ -1296,27 +1383,41 @@ upsert على `count_date`. يرفض يوماً مُقفلاً، ويرفض قي
 | **الحماية من التكرار** | المرحلة الأولى من `e2e-temp.cjs` هي **regression test** دائم: تثبت أن كلمة السر `admin123` تدخل، وأن كلمة السر القديمة الوهمية `123` **مرفوضة**، وأن كلمة السر الخاطئة والفارغة مرفوضتان برسالة عربية موحَّدة، وأن `password_hash` لا يتسرب للـ renderer، وأن المخزَّن هاش bcrypt فعلي لا نص صريح. |
 | **القفل المؤقت بعد محاولات فاشلة (أُضيف 2026-07-28)** | `auth.ipc.ts` بيحتفظ بعدّاد محاولات فاشلة متتالية + وقت انتهاء قفل، كلاهما `let` على مستوى الموديول (ذاكرة الـ main process، بلا جدول أو IPC إضافي — منسجم مع كون الجلسة أصلاً بالذاكرة فقط). بعد 5 محاولات فاشلة متتالية (`MAX_FAILED_ATTEMPTS`) بيتفعّل قفل 60 ثانية (`LOCKOUT_DURATION_MS`، القيمة الافتراضية) وبيترصفر العدّاد، فتبلش دورة جديدة من الصفر بعد انتهاء القفل. أي محاولة دخول ناجحة تصفّر العدّاد والقفل فورًا. أثناء القفل كل المحاولات — ولو بكلمة السر الصحيحة — بترجع نفس رسالة القفل (`تم قفل الدخول مؤقتًا، حاول بعد <مدة تقريبية>`) دون لمس `bcrypt` أو `equalizeTiming` إطلاقًا، وبدون أي تفصيل تقني (رقم المحاولات، IP، حالة الحساب). `LOCKOUT_DURATION_MS` قابلة للتجاوز عبر `process.env.AUTH_LOCKOUT_DURATION_MS` **فقط** حتى يقدر `e2e-temp.cjs` يختبر انتهاء القفل بثوانٍ قليلة بدل دقيقة فعلية (يُضبط المتغيّر أول الملف قبل تحميل حزمة الـ IPC، لأنه يُقرأ مرة وحدة لحظة الاستيراد)؛ بالإنتاج المتغيّر غير مضبوط فترجع القيمة الافتراضية دايمًا. |
 
-**مسح المشروع بعد الإصلاح**: بحث شامل عن أي ثابت كلمة سر أو مفتاح أو مسار تحقق بديل لم يُظهر أي حالة أخرى. `bcrypt` تُستخدم في مكانين فقط: `migrate.ts` (`hashSync` للزرع) و`auth.ipc.ts` (`compareSync` للتحقق). لا يوجد حفظ جلسة في `localStorage`/`sessionStorage`، و`AuthContext` لا يبني كائن مستخدم من عنده إطلاقاً — `setUser` تُغذّى حصراً من نتيجة `auth:login`، و`ProtectedRoute` يعتمد على تلك الحالة وحدها.
+**مسح المشروع بعد الإصلاح**: بحث شامل عن أي ثابت كلمة سر أو مفتاح أو مسار تحقق بديل لم يُظهر أي حالة أخرى. `bcrypt` تُستخدم بمكانين: `migrate.ts` (`hashSync` للزرع)، و`auth.ipc.ts` (`compareSync` للتحقق بـ`login()`، و`hashSync` بـ`changePassword()` — راجع "Users Module" أدناه لتاريخ انتقال هذه القناة). لا يوجد حفظ جلسة في `localStorage`/`sessionStorage`، و`AuthContext` لا يبني كائن مستخدم من عنده إطلاقاً — `setUser` تُغذّى حصراً من نتيجة `auth:login`، و`ProtectedRoute` يعتمد على تلك الحالة وحدها.
 
-**مخاطر متبقية معروفة (لم تُعالَج، مقصود):** الجلسة في الذاكرة فقط فتنتهي بإغلاق التطبيق (لا "تذكرني" ولا استرجاع تلقائي). في تطبيق سطح مكتب محلي بقاعدة SQLite على نفس الجهاز، من يملك وصولاً للملفات يستطيع ما هو أكثر من التخمين، لذلك اعتُبرت أولوية أقل — لكنها تبقى نقطة مفتوحة إذا صار للتطبيق أكثر من مستخدم فعلي. (تحديد عدد محاولات الدخول الفاشلة عولج فوق بقفل مؤقت 5 محاولات/60 ثانية.)
+**🔁 تحديث (يوم 7): الدخول صار يدعم أكثر من حساب فعّال حقيقةً.** `login()` كانت تقرأ `SELECT * FROM users WHERE is_active = 1 LIMIT 1` — أي حساب فعّال **واحد فقط** (الأول بترتيب الإدراج، بلا `ORDER BY`)، فحتى لو أُضيف حساب ثانٍ لجدول `users` ما كان أي مسار موجود يتحقق من كلمة سره إطلاقاً. صار الاستعلام `SELECT * FROM users WHERE is_active = 1` (بلا `LIMIT`)، وبيمر `bcrypt.compareSync` على كل صف حتى أول تطابق — **أول تطابق يحدّد الهوية**، لا ترتيب معيّن. شاشة الدخول نفسها لم تتغيّر (حقل كلمة سر واحد بلا اسم مستخدم)؛ الفرق كله بالباك اند. بصمة التوقيت الجديدة موثّقة بتعليق `login()` بالكود مباشرة: كلمة سر خاطئة الآن تفحص بعدد الحسابات الفعّالة كلها بدل حساب واحد ثابت، وهذا مقبول لأن عدد الحسابات الفعّالة مش سرّ (يديره نفس مالك المحل عبر شاشة المستخدمين) وكل محاولة خاطئة تفحص نفس العدد بغض النظر عن كلمة السر المُدخلة.
+
+**مخاطر متبقية معروفة (لم تُعالَج، مقصود):** الجلسة في الذاكرة فقط فتنتهي بإغلاق التطبيق (لا "تذكرني" ولا استرجاع تلقائي) — هذا صحيح الآن لكل حساب فعّال، ليس فقط الحساب المزروع، بعد أن صار للتطبيق أكثر من مستخدم فعلي حقيقةً (انظر التحديث أعلاه و"Users Module"). في تطبيق سطح مكتب محلي بقاعدة SQLite على نفس الجهاز، من يملك وصولاً للملفات يستطيع ما هو أكثر من التخمين، لذلك اعتُبرت أولوية أقل. (تحديد عدد محاولات الدخول الفاشلة عولج فوق بقفل مؤقت 5 محاولات/60 ثانية.)
 - `Inventory`, `Sales` and `Maintenance` are the three real, IPC-wired feature modules. `Inventory` covers list/filter/search, create/edit, and receiving stock; `Sales` covers invoice creation (barcode or search, wholesale/retail, discount, cash/visa), the invoice list with date/number filtering, invoice details, and partial or full returns; `Maintenance` covers device intake, request list with status/search filtering, an operations log with optional spare-part consumption, manual status transitions, and delivery with payment and an optional warranty — all with stock movements and `transactions` ledger rows handled atomically per operation.
-- **دورة دفتر `transactions` صارت مكتملة: كاتبان وقارئ واحد.** المبيعات تكتب `sale`/`return`، والصيانة تكتب `maintenance_delivery` عند التسليم فقط، و**`DailyCash` منجَزة الآن وتقرأ من هذا الجدول فعلياً** — عبر استعلام واحد (`computeDayMovement` بـ `dailyCash.ipc.ts`) مفلتر بـ `date(created_at)` ومجمَّع بـ `type, payment_method`، **بلا أي إعادة اشتقاق للمجاميع من `invoices`/`returns`/`maintenance_requests`**. مُتحقَّق منه فعلياً بـ `dailycash-verify.cjs` (المتوقع يطابق الحساب اليدوي من صفوف الدفتر تماماً). انظر قسم **Daily Cash Module**.
+- **دورة دفتر `transactions` مرتبطة بجلسة الجرد.** المبيعات تكتب `sale`/`return`، والصيانة تكتب `maintenance_delivery` عند التسليم، و`recordTransaction` يربط الصف بـ `daily_cash_count_id` المفتوح أو يرفض الحركة إن لم يوجد جرد مفتوح. `DailyCash` تجمع حسب معرّف الجلسة، لذلك منتصف الليل لا يقسم الجرد.
 - **الضمان صار مطبَّقاً بالمسارين معاً (الصيانة والمبيعات).** المساران منفصلان تماماً (`maintenance_request_id` مقابل `invoice_item_id`)، بلا أي كود مشترك بينهما غير `computeWarrantyEndDate` بـ `electron/main/utils/warranty.ts` — انظر جدول المقارنة في قسم "Maintenance Module". لا تفترض أن تعديل أحد المسارين يمس الثاني.
 - **إضافة عمود إلى جدول موجود لا تكفي بتعديل `schema.sql` وحده**، لأن كل تعريفاته `CREATE TABLE IF NOT EXISTS` فتتخطاها قاعدة البيانات القائمة. يجب إضافة العمود أيضاً إلى `ADDED_COLUMNS` في `migrate.ts`، مع الانتباه إلى أن `ALTER TABLE ADD COLUMN` لا يستطيع إضافة قيد `CHECK` أو `UNIQUE`.
-- **`Dashboard` is now a real screen — no placeholder page is left anywhere in the app.** It's a read-only "quick look at today" in five blocks: today's cash/visa sales, whether today's cash count is closed, low/out-of-stock item counts, ready-for-pickup/in-repair request counts, and three navigation shortcuts. **It adds no IPC channel and no table** — every number comes from channels that already existed (`dailyCash:getSummary` for the sales figures and the closed flag, `inventory:getItems`/`maintenance:getRequests` with their existing status filters for the four counts) — see "Dashboard (الرئيسية)". `src/components/PlaceholderPage.tsx` still exists but has no consumer left. **`DailyCash` is now a real, IPC-wired module** (opening cash, expected cash/visa computed from `transactions`, cash withdrawals, and a close/count flow that refuses to save an unexplained difference) — see "Daily Cash Module". **`Reports` is complete (five of five):** its shared foundation (`DateRangeFilter`, `src/utils/export.ts`, `reports.ipc.ts`, the five-tab shell) plus all five real reports — `InventoryStatusReport`, `ProfitReport`, `SalesReport`, `MaintenanceReport`, and `TopProductsReport` — see "Reports Module — Shared Foundation".
+- **`Dashboard` is now a real screen — no placeholder route remains.** It is a read-only operational overview showing the active cash session (or the latest closed one), that session's cash/visa sales, low/out-of-stock counts, ready-for-pickup/in-repair counts, and shortcuts. It reuses the daily-cash, inventory-count, and maintenance-count channels. `src/components/PlaceholderPage.tsx` still exists but is unused. **`DailyCash` is a real, IPC-wired session workflow** (manual open, opening cash, session-linked expected cash/visa, withdrawals, close/count, and historical settlement edits) — see "Daily Cash Module". **`Reports` is complete (five of five):** its shared foundation (`DateRangeFilter`, `src/utils/export.ts`, `reports.ipc.ts`, the five-tab shell) plus `InventoryStatusReport`, `ProfitReport`, `SalesReport`, `MaintenanceReport`, and `TopProductsReport` — see "Reports Module — Shared Foundation".
 - Settings are stored in SQLite and can be read/written through secure IPC.
 
 ## Recommended Next Steps for Developers
-- **كل الوحدات المخطَّطة منجَزة الآن** (مخزون، مبيعات، صيانة، تقارير خمسة من خمسة، جرد يومي، نسخ احتياطي، والرئيسية) — ما ضل ولا placeholder. النقاط المتبقية أدناه تحسينات وقرارات مؤجَّلة لا وحدات ناقصة.
+- **كل الوحدات المخطَّطة منجَزة الآن** (مخزون، مبيعات، صيانة، تقارير خمسة من خمسة، جرد يومي، نسخ احتياطي، إعدادات، والرئيسية) — ما ضل ولا placeholder. شاشة إدارة المستخدمين أُنجزت يوم 7 ثم أُزيلت يوم 8 بطلب صريح (انظر قسم **Users Module**). النقاط المتبقية أدناه تحسينات وقرارات مؤجَّلة لا وحدات ناقصة.
 - **تغطية آلية للرئيسية**: هي الشاشة الوحيدة بلا مرحلة بـ `e2e-temp.cjs` ولا سكربت تحقق مستقل (انظر "Test coverage" بقسم "Dashboard (الرئيسية)"). لو أراد الفريق تثبيتها: مرحلة تقرأ الأعداد وأرقام المبيعات من الـ DOM وتقارنها بصفوف القاعدة، بنفس أسلوب `dailycash-verify.cjs`.
 - Consider whether the "Inventory Status Report" period-filter decision (filtering on `last_received_at` since there's no historical quantity table) needs explicit client confirmation — flagged as a conscious placeholder, not a final decision, in that section.
 - Consider whether "Profit Report"'s use of the *current* `purchase_price` (instead of the price at time of sale) needs a schema change — the documented future option is adding `invoice_items.purchase_price_at_sale`, not implemented yet.
 - Consider whether "مستلم" needs to become a real `status` value distinct from `in_progress` — it deliberately was not added, because changing the `CHECK` constraint requires a full table rebuild (see Design decisions in the Maintenance Module).
-- Expand settings persistence and user management (شاشة إدارة مستخدمين: إضافة/تعطيل مستخدم وتغيير كلمة السر — الجدول والتحقق جاهزان، الناقص الواجهة).
-- **النسخ الاحتياطي منجَز** (تلقائي يومي + يدوي، محلي + OneDrive — انظر "Backup System")، والنقاط المتروكة مفتوحة عمداً:
-  - **مسارات OneDrive غير القياسية**: الكشف يعتمد على `%OneDrive%`/`%OneDriveConsumer%`/`%OneDriveCommercial%` ثم `~/OneDrive`. مستخدم نقل مجلد OneDrive لمسار مخصص بلا ضبط متغيّر البيئة سيرى نسخته المحلية تنجح وOneDrive يفشل برسالة واضحة. الحل المستقبلي: حقل مسار قابل للتعديل يُحفَظ في جدول `settings` ويسبق الكشف التلقائي.
-  - **لا سياسة تنظيف للنسخ القديمة**: الملفات تتراكم بلا حد في `userData/backups` وفي OneDrive. الخيار المطروح: الاحتفاظ بآخر N نسخة أو بنسخ آخر X يوماً وحذف ما قبلها (مع حذف صفوف `backups_log` المقابلة أو إبقائها كسجل).
-  - **لا مسار استعادة داخل التطبيق**: الاستعادة اليوم يدوية (نسخ ملف النسخة فوق `shop.db` والتطبيق مغلق). النسخة ملف واحد مكتفٍ بذاته بوضع `DELETE` فالاستعادة اليدوية آمنة، لكن زر "استعادة" داخل التطبيق لم يُطلَب ولم يُبنَ.
-- **الأمان**: راجع `auth.ipc.ts` دورياً — انظر Security incident في Important Notes (قفل محاولات الدخول الفاشلة صار مطبَّقاً، والجلسة بالذاكرة فقط تبقى نقطة مفتوحة موثّقة بـ"مخاطر متبقية معروفة").
+- **شاشة إدارة المستخدمين (`/users`) أُنجزت يوم 7 ثم أُزيلت يوم 8 بطلب صريح** — انظر قسم **Users Module** لتفاصيل ما بقي (تغيير كلمة السر الذاتي عبر `auth:changePassword`) وما حُذف بلا بديل (إضافة/تفعيل/تعطيل حسابات). `auth:login` ما زال يتحقق من كل الحسابات الفعّالة لا حساباً واحداً فقط - لم يُرجَع هذا الجزء.
+- **النسخ الاحتياطي منجَز** (تلقائي يومي + عند إقفال الجرد + يدوي، محلي + OneDrive، مسارات مخصَّصة — انظر "Backup System" و"Settings Page")، والنقاط المتروكة مفتوحة عمداً:
+  - **✅ (يوم 8) مسارات مخصَّصة مُنجَزة** — كانت هذه النقطة الوحيدة المفتوحة هنا ("حقل مسار قابل للتعديل يُحفَظ في جدول settings ويسبق الكشف التلقائي"). صار كل مقصد يقبل مجلداً مختاراً يدوياً من شاشة `/settings` (`backup_local_dir`/`backup_onedrive_dir`)، مع تحذير واضح لو انفصل القرص/المجلد لاحقاً بدل فشل صامت أو إنشاء مجلد غير مقصود — انظر جدول Design decisions بقسم Backup System.
+  - **✅ (يوم 7) سياسة تنظيف النسخ القديمة مُنجَزة** — `pruneOldBackups` تحتفظ بآخر 30 نسخة ناجحة لكل مقصد وتحذف الأقدم (الصف نفسه يبقى كأرشيف، `file_path` فقط يُصفَّر) — انظر جدول Design decisions بقسم Backup System.
+  - **✅ (يوم 8) نسخة تلقائية عند إقفال الجرد اليومي مُنجَزة** — إضافة على النسخة التلقائية عند الإقلاع، لا بديل عنها، فيوم فيه إقفال جرد قد يحمل صفّي `auto` (إقلاع + إقفال).
+  - **✅ الاستيراد/الاستعادة داخل التطبيق مُنجَز** عبر قسم نقل البيانات في `/settings` (`backup:importFromFile` + `electron/main/restore.ts`).
+- **🔁 (يوم 8) شاشة الإعدادات (`/settings`) مُنجَزة الآن** — أول شاشة إعدادات حقيقية بالمشروع: تجمع الحساب (تسجيل خروج + تغيير كلمة السر الخاصة، بلا كلمة سر قديمة) والنسخ الاحتياطي (سجل + نسخ فوري + مسارات مخصَّصة) بمكان واحد — انظر قسم **Settings Page**. زر الخروج السريع بقي أيضاً بأسفل الشريط الجانبي لسهولة الوصول.
+- **الأمان**: راجع `auth.ipc.ts` دورياً — انظر Security incident في Important Notes (قفل محاولات الدخول الفاشلة صار مطبَّقاً، والجلسة بالذاكرة فقط تبقى نقطة مفتوحة موثّقة بـ"مخاطر متبقية معروفة"، وتعدد المستخدمين صار حقيقياً فعلاً - يوم 7).
 - Add better error handling and state persistence for user sessions.
-- Update `README.md` with setup instructions, usage, and packaging notes.
+- Keep `README.md` and this summary synchronized with runtime requirements and the audit report; the README is no longer title-only.
+
+## Performance & Security Hardening (يوم 7)
+هذه فقرة تاريخية تصف حالة يوم 7 وليست تدقيق الاعتماديات الحالي. التدقيق الحالي بتاريخ 2026-08-06 موجود في `APP_AUDIT_REPORT.md`; `npm audit` اليوم لم يعد نظيفاً، و`users-verify.cjs` لم يعد موجوداً.
+
+- **التبعيات**: `bcrypt` من `5.1.1` إلى `6.0.0` - يحذف كامل سلسلة `@mapbox/node-pre-gyp`/`tar`/`rimraf`/`glob` الضعيفة (كانت تظهر بـ `npm audit` كـ critical/high، لكنها فعليًا build-time فقط لا runtime). `bcrypt@6` يستخدم `node-gyp-build` + prebuilds بصيغة N-API (`napi`) - **لم يعد يحتاج `electron-rebuild` إطلاقًا** لأن N-API ثابتة عبر إصدارات Node/Electron، فحُذفت `-w bcrypt` من سكربت `postinstall` (تركها كانت رح تكسر `npm install` على أي جهاز بلا مُصرّف C++، لأن `electron-rebuild -f` كانت تحاول تجميعها من المصدر رغم عدم الحاجة). `react-router-dom` حُدِّثت لأحدث `6.x` (`6.30.4`) عبر `npm audit fix`. **`exceljs`/`archiver` تُركت كما هي عمدًا**: الثغرات المُبلَّغة كلها بسلسلة `archiver` (Node-only، تستخدم `fs`/streams)، لكن الـ renderer يحمّل نسخة `exceljs` المتصفحية (`browser` field بـ`package.json`، `dist/exceljs.min.js` عبر `jszip` لا `archiver`) - تحقَّق فعليًا: `grep -c archiver` على حزمة `renderer` المبنية = **صفر**. فرض ترقية عبر `overrides` كان مخاطرة بلا فائدة حقيقية لثغرة غير مُستغَلة أصلاً بهذا المسار.
+- **`sandbox: true`** على `BrowserWindow` الرئيسية (كانت `false`) ونافذة تصدير PDF المعزولة بـ `reports.ipc.ts` (كانت بلا `webPreferences` إطلاقًا، تعتمد على افتراضيات Electron الآمنة ضمنيًا - صارت صريحة). `preload/index.ts` يستخدم `contextBridge`/`ipcRenderer` فقط فما احتاج أي تعديل ليتوافق مع sandbox.
+- **فهارس قاعدة بيانات إضافية** بـ `schema.sql`: أعمدة المفاتيح الأجنبية المستخدَمة بـ `JOIN`/`WHERE` بشاشات التفاصيل والتقارير (`invoice_items.invoice_id`/`.item_id`، `returns.original_invoice_id`/`.item_id`، `maintenance_operations.maintenance_request_id`، `warranties.invoice_item_id`/`.maintenance_request_id`، `cash_withdrawals.daily_cash_count_id`) لم يكن عليها فهرس. إضافتها آمنة على قاعدة قائمة بلا أي سطر بـ `ADDED_COLUMNS` - `db.exec(schemaSql)` ينفَّذ كاملاً بكل إقلاع بغض النظر عن وجود الجداول (بعكس `CREATE TABLE IF NOT EXISTS`)، فـ `CREATE INDEX IF NOT EXISTS` يلحق القواعد الموجودة تلقائيًا.
+- **تقسيم الحزمة (code splitting) على مستوى المسار**: كل صفحة بـ `App.tsx` صارت `React.lazy()` بدل استيراد مباشر، مع `Suspense` **داخل `MainLayout` حول `<Outlet />` تحديدًا** لا حول `<Routes>` كلها بـ `App.tsx` - قرار مهم: Suspense بمستوى `App.tsx` وحده كان يُخفي الشريط الجانبي كامل مع كل تنقّل بين الصفحات (السلوك الافتراضي: أي عنصر يُعلَّق يُخفي الشجرة كلها حتى أقرب حدّ Suspense أعلاه). حزمة `renderer` الرئيسية نزلت من **1.92MB إلى 289KB** - أثقل صفحة (`Reports`، بسبب `exceljs`) صارت حزمة منفصلة 1.45MB تُحمَّل فقط عند فتح شاشة التقارير فعليًا.
+- **`escapeHtml` بمكوّنات التقارير الخمسة** (كانت تُهرِّب `&`/`<`/`>` فقط) صارت تُهرِّب `"`/`'` أيضًا - تحصين إضافي (defense in depth) لا إصلاح ثغرة فعلية: كل استخدام حالي داخل عقدة نص HTML (`<td>`) لا سمة (attribute)، فغياب تهريب علامات الاقتباس لم يكن قابلاً للاستغلال بالاستخدام الحالي، لكنه كان سيصبح كذلك لو أُعيد استخدام الدالة داخل سمة مستقبلاً.
+- **مُدقَّق ولم يُغيَّر**: كل استعلامات SQL بالمشروع بارامترية (`?` عبر `better-sqlite3`) حتى ببناء `WHERE` الديناميكي (`inventory:getItems`/`maintenance:getRequests`/`sales:getInvoices` وغيرها) - شروط الجملة ثوابت مكتوبة بالكود، والقيم وحدها بمصفوفة `params` منفصلة. `reports:exportPdf`/`exportExcel` يكتبان فقط على مسار يختاره المستخدم عبر `dialog.showSaveDialog` (حوار نظام تشغيل حقيقي)، لا مسار قادم من الـ renderer مباشرة - لا ثغرة اجتياز مسارات (path traversal).

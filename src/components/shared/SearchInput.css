@@ -1,8 +1,23 @@
+.search-input-wrap {
+  position: relative;
+}
+
+.search-input__icon {
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  transform: translateY(-50%);
+  width: 16px;
+  height: 16px;
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+
 .search-input {
   width: 100%;
-  padding: 10px 14px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  padding: 11px 14px 11px 42px;
+  border: 1.5px solid var(--color-input-border);
+  border-radius: var(--radius-sm);
   font-size: 14px;
   background-color: var(--color-surface);
   color: var(--color-text);

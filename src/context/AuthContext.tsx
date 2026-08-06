@@ -1,16 +1,28 @@
 import { createContext, useContext, useState, useCallback, type ReactNode } from 'react'
 import type { AuthUser } from '../types/global'
 import { unwrapOrThrow } from '../utils/ipcResult'
+import { clearPersistedStateOnLogout } from '../hooks/usePersistedState'
 
 interface AuthContextValue {
   user: AuthUser | null
   login: (password: string) => Promise<{ success: boolean; message?: string }>
-  logout: () => void
+  logout: () => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
 
-export function AuthProvider({ children }: { children: ReactNode }): JSX.Element {
+export async function logoutWithLocalCleanup(
+  logoutFromMain: () => Promise<void>,
+  clearLocalState: () => void
+): Promise<void> {
+  try {
+    await logoutFromMain()
+  } finally {
+    clearLocalState()
+  }
+}
+
+export function AuthProvider({ children }: { children: ReactNode }): React.JSX.Element {
   const [user, setUser] = useState<AuthUser | null>(null)
 
   const login = useCallback(async (password: string) => {
@@ -26,7 +38,15 @@ export function AuthProvider({ children }: { children: ReactNode }): JSX.Element
     }
   }, [])
 
-  const logout = useCallback(() => setUser(null), [])
+  const logout = useCallback(async () => {
+    await logoutWithLocalCleanup(
+      async () => unwrapOrThrow(await window.api.auth.logout()),
+      () => {
+        clearPersistedStateOnLogout()
+        setUser(null)
+      }
+    )
+  }, [])
 
   return <AuthContext.Provider value={{ user, login, logout }}>{children}</AuthContext.Provider>
 }

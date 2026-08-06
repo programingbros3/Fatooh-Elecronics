@@ -17,4 +17,5 @@ export interface Warranty {
   durationValue: number
   durationUnit: WarrantyUnit
   startDate: string // ISO date
+  endDate: string // ISO date persisted by the main process; source of truth for validity
 }

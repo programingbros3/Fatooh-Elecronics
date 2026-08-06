@@ -8,9 +8,9 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 14px;
+  padding: 13px 15px;
   background-color: var(--color-surface-alt);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
 }
 
 .deliver-request__meta-row {
@@ -37,7 +37,7 @@
 
 .deliver-request__field input[type='number'] {
   padding: 9px 12px;
-  border: 1px solid var(--color-border);
+  border: 1.5px solid var(--color-input-border);
   border-radius: var(--radius-sm);
   background-color: var(--color-surface);
   color: var(--color-text);
@@ -46,24 +46,28 @@
 
 .deliver-request__toggle {
   display: inline-flex;
+  background-color: var(--color-surface-alt);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
+  border-radius: var(--radius-full);
+  padding: 4px;
+  gap: 2px;
   width: fit-content;
 }
 
 .deliver-request__toggle-btn {
   padding: 8px 18px;
-  background-color: var(--color-surface);
+  background-color: transparent;
   border: none;
+  border-radius: var(--radius-full);
   color: var(--color-text-muted);
   font-size: 13px;
+  font-weight: 700;
 }
 
 .deliver-request__toggle-btn--active {
   background-color: var(--color-accent);
-  color: var(--color-surface);
-  font-weight: 700;
+  color: #ffffff;
+  box-shadow: var(--shadow-accent);
 }
 
 .deliver-request__checkbox {
@@ -85,7 +89,7 @@
 .deliver-request__warranty input {
   width: 90px;
   padding: 8px 10px;
-  border: 1px solid var(--color-border);
+  border: 1.5px solid var(--color-input-border);
   border-radius: var(--radius-sm);
   background-color: var(--color-surface);
   color: var(--color-text);
@@ -94,7 +98,7 @@
 
 .deliver-request__warranty select {
   padding: 8px 10px;
-  border: 1px solid var(--color-border);
+  border: 1.5px solid var(--color-input-border);
   border-radius: var(--radius-sm);
   background-color: var(--color-surface);
   color: var(--color-text);
@@ -107,7 +111,7 @@
 }
 
 .deliver-request__submit-error {
-  background-color: color-mix(in srgb, var(--color-danger) 8%, transparent);
+  background-color: var(--color-danger-soft);
   border: 1px solid var(--color-danger);
   color: var(--color-danger);
   font-size: 13px;
@@ -126,9 +130,10 @@
   padding: 10px 20px;
   background-color: transparent;
   color: var(--color-text-muted);
-  border: 1px solid var(--color-border);
+  border: 1.5px solid var(--color-border);
   border-radius: var(--radius-sm);
   font-size: 14px;
+  font-weight: 700;
 }
 
 .deliver-request__cancel:hover:not(:disabled) {
@@ -136,13 +141,14 @@
 }
 
 .deliver-request__submit {
-  padding: 10px 24px;
+  padding: 10px 26px;
   background-color: var(--color-success);
-  color: var(--color-surface);
+  color: #ffffff;
   border: none;
   border-radius: var(--radius-sm);
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 800;
+  box-shadow: 0 10px 22px color-mix(in srgb, var(--color-success) 32%, transparent);
 }
 
 .deliver-request__submit:hover:not(:disabled) {

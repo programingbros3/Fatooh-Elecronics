@@ -20,7 +20,7 @@ export default function ReceiveStockModal({
   item,
   onClose,
   onReceived
-}: ReceiveStockModalProps): JSX.Element {
+}: ReceiveStockModalProps): React.JSX.Element {
   const [quantity, setQuantity] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)

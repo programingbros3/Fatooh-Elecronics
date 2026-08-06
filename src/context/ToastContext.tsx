@@ -19,7 +19,7 @@ interface ToastContextValue {
 const ToastContext = createContext<ToastContextValue | null>(null)
 
 // نظام إشعارات موحّد - بديل عن أي alert() أو رسائل خطأ متبعثرة بكل وحدة
-export function ToastProvider({ children }: { children: ReactNode }): JSX.Element {
+export function ToastProvider({ children }: { children: ReactNode }): React.JSX.Element {
   const [toasts, setToasts] = useState<ToastItem[]>([])
   const idRef = useRef(0)
   const timersRef = useRef(new Set<ReturnType<typeof setTimeout>>())

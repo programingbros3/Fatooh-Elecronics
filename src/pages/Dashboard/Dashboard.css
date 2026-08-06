@@ -1,16 +1,13 @@
-/* نفس أحجام العناوين والتباعد الموثّقة بقسم "Design Consistency Review" بالسمري:
-   عنوان الشاشة 20px + margin: 0 0 20px، وحالة التحميل 48px 0، وبطاقات بـ gap: 12px.
-   كل الألوان من متغيرات theme.css - ما في ولا قيمة hex/rgba هون، والشفافية عبر color-mix */
-
 .dashboard__title {
-  font-size: 20px;
-  color: var(--color-primary);
-  margin: 0 0 20px;
+  font-size: 24px;
+  font-weight: 800;
+  color: var(--color-text);
+  margin: 0 0 6px;
 }
 
 .dashboard__subtitle {
-  margin: -12px 0 16px;
-  font-size: 13px;
+  margin: 0 0 22px;
+  font-size: 13.5px;
   color: var(--color-text-muted);
 }
 
@@ -21,28 +18,29 @@
   font-size: 14px;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
 }
 
 .dashboard__section {
-  margin-bottom: 20px;
-  padding: 16px 18px;
+  margin-bottom: 18px;
+  padding: 20px 22px;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
 }
 
 .dashboard__section-title {
   font-size: 15px;
-  color: var(--color-primary);
-  margin: 0 0 14px;
+  font-weight: 800;
+  color: var(--color-text);
+  margin: 0 0 16px;
 }
 
 .dashboard__cards {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 14px;
 }
 
 .dashboard__card {
@@ -50,26 +48,36 @@
   min-width: 180px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 14px 16px;
+  gap: 6px;
+  padding: 16px 18px;
   background-color: var(--color-surface-alt);
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
+  border-top: 3px solid transparent;
 }
 
 .dashboard__card-label {
-  font-size: 12px;
+  font-size: 12.5px;
+  font-weight: 700;
   color: var(--color-text-muted);
 }
 
 .dashboard__card-value {
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--color-primary);
+  font-size: 24px;
+  font-weight: 800;
+  color: var(--color-text);
+}
+
+.dashboard__card--cash {
+  border-top-color: var(--color-success);
 }
 
 .dashboard__card--cash .dashboard__card-value {
   color: var(--color-success);
+}
+
+.dashboard__card--visa {
+  border-top-color: var(--color-accent);
 }
 
 .dashboard__card--visa .dashboard__card-value {
@@ -97,30 +105,44 @@
   min-width: 180px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 14px 16px;
+  gap: 6px;
+  padding: 16px 18px;
   background-color: var(--color-surface-alt);
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
+  border-top: 3px solid transparent;
 }
 
 .dashboard__count-value {
-  font-size: 26px;
-  font-weight: 700;
+  font-size: 28px;
+  font-weight: 800;
   color: var(--color-text-muted);
 }
 
 .dashboard__count-label {
-  font-size: 12px;
+  font-size: 12.5px;
+  font-weight: 700;
   color: var(--color-text-muted);
+}
+
+.dashboard__count-card--warning {
+  border-top-color: var(--color-warning);
 }
 
 .dashboard__count-card--warning .dashboard__count-value {
   color: var(--color-warning);
 }
 
+.dashboard__count-card--danger {
+  border-top-color: var(--color-danger);
+}
+
 .dashboard__count-card--danger .dashboard__count-value {
   color: var(--color-danger);
+}
+
+.dashboard__count-card--success {
+  border-top-color: var(--color-success);
 }
 
 .dashboard__count-card--success .dashboard__count-value {
@@ -130,65 +152,72 @@
 /* إبراز "جاهزة للتسليم" لما يكون فيها طلب فعلًا - أهم تنبيه بالشاشة */
 .dashboard__count-card--highlight {
   border-color: var(--color-success);
-  background-color: color-mix(in srgb, var(--color-success) 8%, transparent);
+  border-top-color: var(--color-success);
+  background-color: var(--color-success-soft);
 }
 
 .dashboard__ok {
-  padding: 16px;
-  background-color: color-mix(in srgb, var(--color-success) 8%, transparent);
+  padding: 16px 18px;
+  background-color: var(--color-success-soft);
   border: 1px solid var(--color-success);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
   font-size: 13px;
+  font-weight: 600;
   color: var(--color-text);
 }
 
 .dashboard__hint {
-  margin: 10px 0 0;
-  font-size: 12px;
+  margin: 12px 0 0;
+  font-size: 12.5px;
+  font-weight: 600;
   color: var(--color-text-muted);
 }
 
 .dashboard__actions {
   display: flex;
   justify-content: flex-end;
-  margin-top: 14px;
+  margin-top: 16px;
 }
 
 .dashboard__link-btn {
-  padding: 10px 20px;
+  padding: 11px 22px;
   background-color: var(--color-accent);
-  color: var(--color-surface);
+  color: var(--color-accent-text);
   border: none;
   border-radius: var(--radius-sm);
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 800;
+  box-shadow: var(--shadow-accent);
 }
 
 .dashboard__link-btn:hover {
   background-color: var(--color-accent-hover);
+  transform: translateY(-1px);
 }
 
 /* الاختصارات: صف من ثلاثة أزرار كبيرة بعرض متساوٍ */
 .dashboard__shortcuts {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 14px;
 }
 
 .dashboard__shortcut {
   flex: 1;
   min-width: 180px;
-  padding: 22px 16px;
+  padding: 26px 18px;
   background-color: var(--color-surface-alt);
-  border: 1px solid var(--color-border);
+  border: 1.5px solid var(--color-border);
   border-radius: var(--radius);
-  color: var(--color-primary);
+  color: var(--color-text);
   font-size: 15px;
-  font-weight: 700;
+  font-weight: 800;
 }
 
 .dashboard__shortcut:hover {
   border-color: var(--color-accent);
   background-color: var(--color-accent-soft);
   color: var(--color-accent-hover);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
 }

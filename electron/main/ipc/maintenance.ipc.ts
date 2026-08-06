@@ -1,7 +1,8 @@
-import { ipcMain } from 'electron'
+import type { IpcMainInvokeEvent } from 'electron'
 import type Database from 'better-sqlite3'
-import { handleIpc, BusinessError } from './helpers'
-import { getItemById, adjustItemQuantity } from './inventory.ipc'
+import { handleIpc, BusinessError, registerProtectedIpc } from './helpers'
+import { requireAuthenticatedSession } from '../auth/session'
+import { getItemById, applyItemQuantityChange } from './inventory.ipc'
 import { recordTransaction, type TransactionPaymentMethod } from './transactions.ipc'
 import {
   computeWarrantyEndDate,
@@ -9,6 +10,27 @@ import {
   type WarrantyUnit,
   type CreateWarrantyData
 } from '../utils/warranty'
+import {
+  businessDateForInstant,
+  businessDayUtcBounds,
+  getShopTimezone,
+  nowUtcIso
+} from '../domain/time'
+import { toMinor } from '../domain/money'
+import { recordAuditEvent } from '../domain/audit'
+import {
+  MAX_NOTES_LENGTH,
+  assertCalendarDate,
+  assertDateRange,
+  assertEnumValue,
+  assertFiniteMoney,
+  assertPagination,
+  assertPositiveInteger,
+  assertRecord,
+  assertStringLength,
+  assertValidId,
+  normalizeOptionalText
+} from '../domain/validation'
 
 // نفس طريقة الدفع ونوع السعر المستخدمين بوحدة المبيعات - معرّفين بمكان واحد بالمشروع
 // وبنعيد تصديرهم من هون بسياق الصيانة بدل نسخة تانية ممكن تفترق عنهم بالمستقبل
@@ -49,6 +71,13 @@ export interface MaintenanceOperation {
   notes: string | null
   linked_item_id: number | null
   linked_item_quantity: number | null
+  historical_part_cost_minor: number | null
+  part_cost_estimated: number
+  created_by: number | null
+  reversed_at: string | null
+  reversed_by: number | null
+  reversal_reason: string | null
+  reversal_stock_movement_id: number | null
   created_at: string
 }
 
@@ -80,6 +109,10 @@ export interface MaintenanceFilters {
   search?: string // اسم الزبون أو رقمه أو اسم الجهاز
   from?: string // YYYY-MM-DD، على delivered_at - تستخدمها شاشة "الفواتير" الموحّدة
   to?: string // YYYY-MM-DD، على delivered_at
+  // اختياريان - بدونهما الاستعلام بيرجع كل النتائج زي ما كان (Dashboard وشاشة الفواتير
+  // الموحّدة ما بتبعتهم فبيضلوا يشتغلوا بلا تغيير)
+  limit?: number
+  offset?: number
 }
 
 export interface CreateMaintenanceRequestData {
@@ -89,7 +122,6 @@ export interface CreateMaintenanceRequestData {
   issue_description?: string | null
   min_price?: number
   price_type?: PriceType
-  created_by?: number // id المستخدم اللي استلم الجهاز - من AuthUser بالواجهة
 }
 
 export interface CreateMaintenanceOperationData {
@@ -108,21 +140,12 @@ export interface DeliverMaintenanceData {
   warranty?: CreateWarrantyData | null
 }
 
-// تقريب لخانتين عشريتين - نفس سبب roundMoney بوحدة المبيعات (الأعمدة REAL)
-function roundMoney(value: number): number {
-  return Math.round(value * 100) / 100
+export interface ReverseMaintenanceOperationData {
+  reason: string
 }
 
 function assertMoney(value: number, label: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-    throw new BusinessError(`${label} لازم تكون رقم صفر أو أكثر`)
-  }
-  return roundMoney(value)
-}
-
-function normalizeText(value: string | null | undefined): string | null {
-  const trimmed = value?.trim()
-  return trimmed ? trimmed : null
+  return assertFiniteMoney(value, label)
 }
 
 function getRequestRow(db: Database.Database, id: number): MaintenanceRequest {
@@ -159,58 +182,73 @@ function getRequestDetails(db: Database.Database, requestId: number): Maintenanc
   return { request, operations, warranty: warranty ?? null }
 }
 
-function createRequest(
+export function createMaintenanceRequest(
   db: Database.Database,
-  data: CreateMaintenanceRequestData
+  data: CreateMaintenanceRequestData,
+  actorUserId: number
 ): MaintenanceRequestDetails {
-  const deviceName = normalizeText(data.device_name)
-  if (!deviceName) throw new BusinessError('اسم الجهاز إلزامي')
+  assertValidId(actorUserId, 'معرّف المستخد')
+  assertRecord(data, 'بيانات طلب الصيانة')
+  const deviceName = assertStringLength(data.device_name, 'اسم الجهاز', { min: 1, max: 250 })
+  const customerName = normalizeOptionalText(data.customer_name, 'اسم الزبون', 250)
+  const customerPhone = normalizeOptionalText(data.customer_phone, 'رقم الهاتف', 80)
+  const issueDescription = normalizeOptionalText(data.issue_description, 'وصف العطل', MAX_NOTES_LENGTH)
+  const priceType = data.price_type ?? 'retail'
+  assertEnumValue(priceType, ['wholesale', 'retail'] as const, 'نوع السعر')
 
   const minPrice = assertMoney(data.min_price ?? 0, 'الحد الأدنى للسعر')
 
-  // ما في أي لمسة على transactions هون: صف السجل الموحّد بينكتب فقط لحظة "تم التسليم"
-  const result = db
-    .prepare(
-      `INSERT INTO maintenance_requests
-         (customer_name, customer_phone, device_name, issue_description, price_type, min_price, status, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, 'in_progress', ?)`
-    )
-    .run(
-      normalizeText(data.customer_name),
-      normalizeText(data.customer_phone),
-      deviceName,
-      normalizeText(data.issue_description),
-      data.price_type ?? 'retail',
-      minPrice,
-      data.created_by ?? null
-    )
-
-  return getRequestDetails(db, Number(result.lastInsertRowid))
+  return db.transaction(() => {
+    // ما في أي لمسة على transactions هون: صف السجل الموحّد بينكتب فقط لحظة "تم التسليم"
+    const timestamp = nowUtcIso()
+    const result = db
+      .prepare(
+        `INSERT INTO maintenance_requests
+           (customer_name, customer_phone, device_name, issue_description, price_type, min_price,
+            status, created_by, received_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'in_progress', ?, ?)`
+      )
+      .run(customerName, customerPhone, deviceName, issueDescription, priceType, minPrice, actorUserId, timestamp)
+    const requestId = Number(result.lastInsertRowid)
+    recordAuditEvent(db, {
+      entityType: 'maintenance_request',
+      entityId: requestId,
+      action: 'create',
+      after: { device_name: deviceName, price_type: priceType, min_price: minPrice, status: 'in_progress' },
+      actorUserId,
+      createdAt: timestamp
+    })
+    return getRequestDetails(db, requestId)
+  })()
 }
 
-function addOperation(
+export function addMaintenanceOperation(
   db: Database.Database,
   requestId: number,
-  data: CreateMaintenanceOperationData
+  data: CreateMaintenanceOperationData,
+  actorUserId: number
 ): MaintenanceRequestDetails {
+  assertValidId(requestId, 'معرّف طلب الصيانة')
+  assertValidId(actorUserId, 'معرّف المستخد')
+  assertRecord(data, 'بيانات عملية الصيانة')
   const run = db.transaction((): void => {
     const request = getRequestRow(db, requestId)
-    if (request.status === 'delivered') {
-      throw new BusinessError('الطلب مُسلَّم - ما بينضاف عليه عمليات جديدة')
+    if (request.status !== 'in_progress') {
+      throw new BusinessError('لا يمكن إضافة عملية إلا لطلب قيد التصليح')
     }
 
-    const description = normalizeText(data.description)
-    if (!description) throw new BusinessError('وصف العملية إلزامي')
+    const description = assertStringLength(data.description, 'وصف العملية', { min: 1, max: 1_000 })
+    const notes = normalizeOptionalText(data.notes, 'ملاحظات العملية', MAX_NOTES_LENGTH)
 
     const linkedItemId = data.linked_item_id ?? null
     let linkedQuantity: number | null = null
+    let historicalPartCostMinor: number | null = null
     let price: number
 
     if (linkedItemId !== null) {
+      assertValidId(linkedItemId, 'معرّف قطعة الغيار')
       linkedQuantity = data.linked_item_quantity ?? 1
-      if (!Number.isInteger(linkedQuantity) || linkedQuantity <= 0) {
-        throw new BusinessError('كمية قطعة الغيار لازم تكون رقم صحيح أكبر من صفر')
-      }
+      assertPositiveInteger(linkedQuantity, 'كمية قطعة الغيار')
 
       // قراءة الصنف عبر وحدة المخزون - ممنوع استعلام SQL خاص على items من هون
       const item = getItemById(db, linkedItemId)
@@ -220,68 +258,225 @@ function addOperation(
       // تمامًا زي ما بتشتق المبيعات unit_price من صف الصنف حسب price_type
       const unitPrice =
         request.price_type === 'wholesale' ? item.wholesale_price : item.retail_price
+      const validatedUnitPrice = assertMoney(unitPrice, 'سعر قطعة الغيار')
+      const purchasePriceMinor = toMinor(assertMoney(item.purchase_price, 'سعر شراء قطعة الغيار'))
+      historicalPartCostMinor = purchasePriceMinor * linkedQuantity
+      if (!Number.isSafeInteger(historicalPartCostMinor)) {
+        throw new BusinessError('تكلفة قطعة الغيار أكبر من الحد المسموح')
+      }
 
       price =
         data.price === undefined || data.price === null
-          ? roundMoney(unitPrice * linkedQuantity)
+          ? assertMoney(validatedUnitPrice * linkedQuantity, 'تكلفة العملية')
           : assertMoney(data.price, 'تكلفة العملية')
-
-      // خصم قطعة الغيار من المخزون عبر وحدة المخزون - بترمي BusinessError لو الكمية ما بتكفي
-      adjustItemQuantity(db, linkedItemId, -linkedQuantity)
     } else {
+      if (data.linked_item_quantity !== undefined && data.linked_item_quantity !== null) {
+        throw new BusinessError('لا يمكن إرسال كمية بدون قطعة غيار')
+      }
       if (data.price === undefined || data.price === null) {
         throw new BusinessError('تكلفة العملية إلزامية لما ما يكون فيها قطعة غيار')
       }
       price = assertMoney(data.price, 'تكلفة العملية')
     }
 
-    db.prepare(
+    const timestamp = nowUtcIso()
+    const operationResult = db.prepare(
       `INSERT INTO maintenance_operations
-         (maintenance_request_id, description, price, notes, linked_item_id, linked_item_quantity)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    ).run(requestId, description, price, normalizeText(data.notes), linkedItemId, linkedQuantity)
+         (maintenance_request_id, description, price, notes, linked_item_id, linked_item_quantity,
+          historical_part_cost_minor, part_cost_estimated, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
+    ).run(
+      requestId,
+      description,
+      price,
+      notes,
+      linkedItemId,
+      linkedQuantity,
+      historicalPartCostMinor,
+      actorUserId,
+      timestamp
+    )
+    const operationId = Number(operationResult.lastInsertRowid)
 
-    // أي عملية جديدة بترجّع الطلب لحالة "قيد التصليح" حتى لو كان متعلّم جاهز/متعذّر قبلها
-    if (request.status !== 'in_progress') {
-      db.prepare("UPDATE maintenance_requests SET status = 'in_progress' WHERE id = ?").run(
-        requestId
-      )
+    let stockMovementId: number | null = null
+    if (linkedItemId !== null && linkedQuantity !== null) {
+      stockMovementId = applyItemQuantityChange(db, linkedItemId, -linkedQuantity, {
+        movementType: 'maintenance_consumption',
+        actorUserId,
+        sourceType: 'maintenance_operation',
+        sourceId: operationId
+      }).movementId
     }
+
+    recordAuditEvent(db, {
+      entityType: 'maintenance_operation',
+      entityId: operationId,
+      action: 'create',
+      after: {
+        maintenance_request_id: requestId,
+        price,
+        linked_item_id: linkedItemId,
+        linked_item_quantity: linkedQuantity,
+        historical_part_cost_minor: historicalPartCostMinor,
+        stock_movement_id: stockMovementId
+      },
+      actorUserId,
+      createdAt: timestamp
+    })
   })
 
   run()
   return getRequestDetails(db, requestId)
 }
 
-function updateStatus(
+export function reverseMaintenanceOperation(
   db: Database.Database,
-  requestId: number,
-  status: MaintenanceStatus
+  operationId: number,
+  data: ReverseMaintenanceOperationData,
+  actorUserId: number
 ): MaintenanceRequestDetails {
-  const request = getRequestRow(db, requestId)
+  assertValidId(operationId, 'معرّف عملية الصيانة')
+  assertValidId(actorUserId, 'معرّف المستخد')
+  assertRecord(data, 'بيانات عكس عملية الصيانة')
+  const reason = assertStringLength(data.reason, 'سبب عكس العملية', { min: 1, max: 1_000 })
 
-  if (request.status === 'delivered') {
-    throw new BusinessError('الطلب مُسلَّم - ما بتتغير حالته بعد التسليم')
-  }
+  let requestId = 0
+  db.transaction(() => {
+    const operation = db
+      .prepare(
+        `SELECT o.*, mr.status AS request_status
+         FROM maintenance_operations o
+         JOIN maintenance_requests mr ON mr.id = o.maintenance_request_id
+         WHERE o.id = ?`
+      )
+      .get(operationId) as (MaintenanceOperation & { request_status: MaintenanceStatus }) | undefined
+    if (!operation) throw new BusinessError('عملية الصيانة غير موجودة')
+    requestId = operation.maintenance_request_id
+    if (operation.request_status !== 'in_progress') {
+      throw new BusinessError('لا يمكن عكس عملية إلا لطلب قيد التصليح')
+    }
+    if (operation.reversed_at !== null) throw new BusinessError('تم عكس هذه العملية سابقًا')
+    if (operation.linked_item_id === null || operation.linked_item_quantity === null) {
+      throw new BusinessError('العملية غير مرتبطة بقطعة مخزون لإعادتها')
+    }
 
-  // التسليم إله مساره الخاص (markDelivered) لأنه بيلمس المبلغ وطريقة الدفع وسجل transactions
-  if (status === 'delivered') {
-    throw new BusinessError('التسليم بيتم من زر "تم التسليم" مش من تغيير الحالة')
-  }
+    const originalMovement = db
+      .prepare(
+        `SELECT id FROM stock_movements
+         WHERE movement_type = 'maintenance_consumption'
+           AND source_type = 'maintenance_operation' AND source_id = ?
+         ORDER BY id DESC LIMIT 1`
+      )
+      .get(operationId) as { id: number } | undefined
+    if (!originalMovement) {
+      throw new BusinessError(
+        'لا يمكن عكس عملية قديمة لا تملك حركة مخزون مرتبطة بها'
+      )
+    }
 
-  db.prepare('UPDATE maintenance_requests SET status = ? WHERE id = ?').run(status, requestId)
+    const timestamp = nowUtcIso()
+    const reversalMovement = applyItemQuantityChange(
+      db,
+      operation.linked_item_id,
+      operation.linked_item_quantity,
+      {
+        movementType: 'maintenance_reversal',
+        actorUserId,
+        sourceType: 'maintenance_operation',
+        sourceId: operationId,
+        reason,
+        reversalOfId: originalMovement.id
+      }
+    )
+
+    const updateResult = db
+      .prepare(
+        `UPDATE maintenance_operations
+         SET reversed_at = ?, reversed_by = ?, reversal_reason = ?, reversal_stock_movement_id = ?
+         WHERE id = ? AND reversed_at IS NULL`
+      )
+      .run(timestamp, actorUserId, reason, reversalMovement.movementId, operationId)
+    if (updateResult.changes !== 1) throw new BusinessError('تم عكس هذه العملية سابقًا')
+
+    db.prepare(
+      `INSERT INTO maintenance_operation_reversals
+         (maintenance_operation_id, stock_movement_id, reason, actor_user_id, created_at)
+       VALUES (?, ?, ?, ?, ?)`
+    ).run(operationId, reversalMovement.movementId, reason, actorUserId, timestamp)
+
+    recordAuditEvent(db, {
+      entityType: 'maintenance_operation',
+      entityId: operationId,
+      action: 'reverse',
+      before: {
+        reversed_at: null,
+        linked_item_id: operation.linked_item_id,
+        linked_item_quantity: operation.linked_item_quantity
+      },
+      after: { reversed_at: timestamp, stock_movement_id: reversalMovement.movementId },
+      reason,
+      actorUserId,
+      createdAt: timestamp
+    })
+  })()
+
   return getRequestDetails(db, requestId)
 }
 
-function markDelivered(
+export function updateMaintenanceStatus(
   db: Database.Database,
   requestId: number,
-  data: DeliverMaintenanceData
+  status: MaintenanceStatus,
+  actorUserId: number
 ): MaintenanceRequestDetails {
+  assertValidId(requestId, 'معرّف طلب الصيانة')
+  assertValidId(actorUserId, 'معرّف المستخد')
+  assertEnumValue(status, ['in_progress', 'repaired', 'failed', 'delivered'] as const, 'حالة طلب الصيانة')
+
+  db.transaction(() => {
+    const request = getRequestRow(db, requestId)
+
+    if (request.status === 'delivered') {
+      throw new BusinessError('الطلب مُسلَّم - ما بتتغير حالته بعد التسليم')
+    }
+
+    // التسليم إله مساره الخاص (markDelivered) لأنه بيلمس المبلغ وطريقة الدفع وسجل transactions
+    if (status === 'delivered') {
+      throw new BusinessError('التسليم بيتم من زر "تم التسليم" مش من تغيير الحالة')
+    }
+
+    if (request.status !== 'in_progress' || !['repaired', 'failed'].includes(status)) {
+      throw new BusinessError('انتقال حالة طلب الصيانة غير مسموح')
+    }
+
+    const result = db.prepare('UPDATE maintenance_requests SET status = ? WHERE id = ?').run(status, requestId)
+    if (result.changes !== 1) throw new BusinessError('طلب الصيانة غير موجود')
+    recordAuditEvent(db, {
+      entityType: 'maintenance_request',
+      entityId: requestId,
+      action: 'status_change',
+      before: { status: request.status },
+      after: { status },
+      actorUserId
+    })
+  })()
+  return getRequestDetails(db, requestId)
+}
+
+export function markMaintenanceDelivered(
+  db: Database.Database,
+  requestId: number,
+  data: DeliverMaintenanceData,
+  actorUserId: number
+): MaintenanceRequestDetails {
+  assertValidId(requestId, 'معرّف طلب الصيانة')
+  assertValidId(actorUserId, 'معرّف المستخد')
+  assertRecord(data, 'بيانات تسليم الصيانة')
+  assertEnumValue(data.payment_method, ['cash', 'visa'] as const, 'طريقة الدفع')
   const run = db.transaction((): void => {
     const request = getRequestRow(db, requestId)
-    if (request.status === 'delivered') {
-      throw new BusinessError('الطلب مُسلَّم مسبقًا')
+    if (request.status !== 'repaired' && request.status !== 'failed') {
+      throw new BusinessError('لا يمكن التسليم قبل تحديد الطلب كمصلّح أو متعذّر')
     }
 
     const finalAmount = assertMoney(data.final_amount, 'المبلغ النهائي')
@@ -295,13 +490,13 @@ function markDelivered(
     }
 
     if (data.warranty) {
+      assertRecord(data.warranty, 'بيانات الضمان')
+      if (request.status === 'failed') {
+        throw new BusinessError('لا يمكن إضافة ضمان لطلب متعذّر إصلاحه')
+      }
       const { durationValue, durationUnit } = data.warranty
-      if (!Number.isInteger(durationValue) || durationValue <= 0) {
-        throw new BusinessError('مدة الضمان لازم تكون رقم صحيح أكبر من صفر')
-      }
-      if (!WARRANTY_UNITS.includes(durationUnit)) {
-        throw new BusinessError('وحدة مدة الضمان غير صالحة')
-      }
+      assertPositiveInteger(durationValue, 'مدة الضمان')
+      assertEnumValue(durationUnit, WARRANTY_UNITS, 'وحدة مدة الضمان')
     }
 
     db.prepare(
@@ -309,13 +504,13 @@ function markDelivered(
        SET status = 'delivered',
            payment_method = ?,
            total_amount = ?,
-           delivered_at = datetime('now')
+           delivered_at = ?
        WHERE id = ?`
-    ).run(data.payment_method, finalAmount, requestId)
+    ).run(data.payment_method, finalAmount, nowUtcIso(), requestId)
 
     if (data.warranty) {
       // date('now') بتوقيت UTC، نفس مرجع باقي تواريخ المشروع (created_at وrقم الفاتورة بالمبيعات)
-      const { today } = db.prepare("SELECT date('now') AS today").get() as { today: string }
+      const today = businessDateForInstant(new Date(), getShopTimezone(db))
 
       db.prepare(
         `INSERT INTO warranties
@@ -334,65 +529,131 @@ function markDelivered(
     // السجل الموحّد اللي بيعتمد عليه الجرد اليومي - بينكتب هون وبس هون بوحدة الصيانة،
     // وعبر recordTransaction مش بـ INSERT مباشر حتى يضل جوّا نفس المعاملة مع تحديث الطلب
     recordTransaction(db, 'maintenance_delivery', finalAmount, data.payment_method, requestId)
+    recordAuditEvent(db, {
+      entityType: 'maintenance_request',
+      entityId: requestId,
+      action: 'deliver',
+      before: { status: request.status },
+      after: { status: 'delivered', final_amount: finalAmount, payment_method: data.payment_method },
+      actorUserId
+    })
   })
 
   run()
   return getRequestDetails(db, requestId)
 }
 
+// بناء شرط WHERE من الفلاتر مرة واحدة - يُستخدم بـ maintenance:getRequests (مع LIMIT/OFFSET)
+// وmaintenance:getRequestsCount (بدون) حتى ما يفترق منطق الفلترة بين الاثنين
+function buildRequestsWhere(
+  db: Database.Database,
+  filters?: MaintenanceFilters
+): { where: string; params: unknown[] } {
+  if (filters !== undefined) {
+    assertRecord(filters, 'فلاتر طلبات الصيانة')
+    if (filters.status !== undefined) {
+      assertEnumValue(filters.status, ['in_progress', 'repaired', 'failed', 'delivered'] as const, 'حالة طلب الصيانة')
+    }
+    if (filters.search !== undefined) assertStringLength(filters.search, 'نص البحث', { max: 250 })
+    if (filters.from !== undefined) assertCalendarDate(filters.from, 'تاريخ البداية')
+    if (filters.to !== undefined) assertCalendarDate(filters.to, 'تاريخ النهاية')
+    if (filters.from !== undefined && filters.to !== undefined) assertDateRange(filters.from, filters.to)
+    assertPagination(filters.limit, filters.offset)
+  }
+  const conditions: string[] = []
+  const params: unknown[] = []
+
+  if (filters?.status) {
+    conditions.push('status = ?')
+    params.push(filters.status)
+  }
+
+  if (filters?.search?.trim()) {
+    conditions.push('(customer_name LIKE ? OR customer_phone LIKE ? OR device_name LIKE ?)')
+    const term = `%${filters.search.trim()}%`
+    params.push(term, term, term)
+  }
+
+  if (filters?.from) {
+    conditions.push('delivered_at >= ?')
+    params.push(businessDayUtcBounds(filters.from, getShopTimezone(db)).startUtc)
+  }
+
+  if (filters?.to) {
+    conditions.push('delivered_at < ?')
+    params.push(businessDayUtcBounds(filters.to, getShopTimezone(db)).endUtcExclusive)
+  }
+
+  return { where: conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '', params }
+}
+
 export function registerMaintenanceIpc(db: Database.Database): void {
-  ipcMain.handle('maintenance:createRequest', (_event, data: CreateMaintenanceRequestData) =>
-    handleIpc<MaintenanceRequestDetails>(() => createRequest(db, data))
+  registerProtectedIpc(
+    'maintenance:createRequest',
+    (event: IpcMainInvokeEvent, data: CreateMaintenanceRequestData) =>
+      handleIpc<MaintenanceRequestDetails>(() =>
+        createMaintenanceRequest(db, data, requireAuthenticatedSession(event).userId)
+      )
   )
 
-  ipcMain.handle('maintenance:getRequests', (_event, filters?: MaintenanceFilters) =>
+  registerProtectedIpc('maintenance:getRequests', (_event, filters?: MaintenanceFilters) =>
     handleIpc<MaintenanceRequest[]>(() => {
-      const conditions: string[] = []
-      const params: unknown[] = []
+      const { where, params } = buildRequestsWhere(db, filters)
 
-      if (filters?.status) {
-        conditions.push('status = ?')
-        params.push(filters.status)
-      }
+      const limitClause = filters?.limit != null ? 'LIMIT ? OFFSET ?' : ''
+      const limitParams = filters?.limit != null ? [filters.limit, filters?.offset ?? 0] : []
 
-      if (filters?.search?.trim()) {
-        conditions.push('(customer_name LIKE ? OR customer_phone LIKE ? OR device_name LIKE ?)')
-        const term = `%${filters.search.trim()}%`
-        params.push(term, term, term)
-      }
-
-      if (filters?.from) {
-        conditions.push('date(delivered_at) >= ?')
-        params.push(filters.from)
-      }
-
-      if (filters?.to) {
-        conditions.push('date(delivered_at) <= ?')
-        params.push(filters.to)
-      }
-
-      const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
       return db
-        .prepare(`SELECT * FROM maintenance_requests ${where} ORDER BY received_at DESC, id DESC`)
-        .all(...params) as MaintenanceRequest[]
+        .prepare(
+          `SELECT * FROM maintenance_requests ${where} ORDER BY received_at DESC, id DESC ${limitClause}`
+        )
+        .all(...params, ...limitParams) as MaintenanceRequest[]
     })
   )
 
-  ipcMain.handle('maintenance:getRequestById', (_event, id: number) =>
-    handleIpc<MaintenanceRequestDetails>(() => getRequestDetails(db, id))
+  // عدد طلبات الصيانة المطابقة للفلاتر (بلا limit/offset) - لحساب عدد الصفحات
+  registerProtectedIpc('maintenance:getRequestsCount', (_event, filters?: MaintenanceFilters) =>
+    handleIpc<number>(() => {
+      const { where, params } = buildRequestsWhere(db, filters)
+      const row = db
+        .prepare(`SELECT COUNT(*) as count FROM maintenance_requests ${where}`)
+        .get(...params) as { count: number }
+      return row.count
+    })
   )
 
-  ipcMain.handle(
+  registerProtectedIpc('maintenance:getRequestById', (_event, id: number) =>
+    handleIpc<MaintenanceRequestDetails>(() => {
+      assertValidId(id, 'معرّف طلب الصيانة')
+      return getRequestDetails(db, id)
+    })
+  )
+
+  registerProtectedIpc(
     'maintenance:addOperation',
-    (_event, requestId: number, data: CreateMaintenanceOperationData) =>
-      handleIpc<MaintenanceRequestDetails>(() => addOperation(db, requestId, data))
+    (event: IpcMainInvokeEvent, requestId: number, data: CreateMaintenanceOperationData) =>
+      handleIpc<MaintenanceRequestDetails>(() =>
+        addMaintenanceOperation(db, requestId, data, requireAuthenticatedSession(event).userId)
+      )
   )
 
-  ipcMain.handle('maintenance:updateStatus', (_event, requestId: number, status: MaintenanceStatus) =>
-    handleIpc<MaintenanceRequestDetails>(() => updateStatus(db, requestId, status))
+  registerProtectedIpc('maintenance:updateStatus', (event: IpcMainInvokeEvent, requestId: number, status: MaintenanceStatus) =>
+    handleIpc<MaintenanceRequestDetails>(() =>
+      updateMaintenanceStatus(db, requestId, status, requireAuthenticatedSession(event).userId)
+    )
   )
 
-  ipcMain.handle('maintenance:markDelivered', (_event, requestId: number, data: DeliverMaintenanceData) =>
-    handleIpc<MaintenanceRequestDetails>(() => markDelivered(db, requestId, data))
+  registerProtectedIpc('maintenance:markDelivered', (event: IpcMainInvokeEvent, requestId: number, data: DeliverMaintenanceData) =>
+    handleIpc<MaintenanceRequestDetails>(() =>
+      markMaintenanceDelivered(db, requestId, data, requireAuthenticatedSession(event).userId)
+    )
+  )
+
+  registerProtectedIpc(
+    'maintenance:reverseOperation',
+    (event: IpcMainInvokeEvent, operationId: number, data: ReverseMaintenanceOperationData) =>
+      handleIpc<MaintenanceRequestDetails>(() =>
+        reverseMaintenanceOperation(db, operationId, data, requireAuthenticatedSession(event).userId)
+      )
   )
 }

@@ -21,7 +21,7 @@ export default function CategoriesModal({
   categories,
   onClose,
   onCategoriesChange
-}: CategoriesModalProps): JSX.Element {
+}: CategoriesModalProps): React.JSX.Element {
   const { showSuccess, showError } = useToast()
 
   const [newName, setNewName] = useState('')
