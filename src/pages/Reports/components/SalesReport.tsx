@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import DateRangeFilter, { type DateRange } from '../../../components/shared/DateRangeFilter'
 import type { SalesReportResult } from '../../../types/reports'
 import { useToast } from '../../../context/ToastContext'
 import { unwrapOrThrow } from '../../../utils/ipcResult'
 import { formatCurrency, formatDate } from '../../../utils/format'
 import { exportToExcel, exportToPdf } from '../../../utils/export'
+import { canExportLoadedResult, useLatestRequest } from '../../../hooks/useLatestRequest'
 import './SalesReport.css'
 
 const PERIOD_LABEL: Record<SalesReportResult['granularity'], string> = {
@@ -13,7 +14,12 @@ const PERIOD_LABEL: Record<SalesReportResult['granularity'], string> = {
 }
 
 function escapeHtml(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
 }
 
 // يعرض فترة "YYYY-MM" أو "YYYY-MM-DD" (حسب granularity الراجعة من الباك اند) بشكل مقروء
@@ -27,42 +33,34 @@ function formatPeriod(period: string, granularity: SalesReportResult['granularit
 // الخصومات، توزيع كاش/فيزا، صافي بعد المرتجعات). يقرأ من invoices/returns لا من transactions
 // عمداً - راجع التعليق أعلى computeSalesReport بـ reports.ipc.ts وقسم "Sales Report" بالسمري
 // لسبب ذلك (الجرد اليومي مستقبلاً هو من سيقرأ transactions حصرًا).
-export default function SalesReport(): JSX.Element {
+interface SalesReportProps {
+  tabs: ReactNode
+}
+
+export default function SalesReport({ tabs }: SalesReportProps): React.JSX.Element {
   const { showError } = useToast()
   const [range, setRange] = useState<DateRange | null>(null)
-  const [report, setReport] = useState<SalesReportResult | null>(null)
-  const [loading, setLoading] = useState(false)
   const [exporting, setExporting] = useState(false)
-
-  useEffect(() => {
-    if (!range) return
-    let cancelled = false
-    setLoading(true)
-
-    window.api.reports
-      .getSalesReport(range.from, range.to)
-      .then((result) => {
-        if (cancelled) return
-        setReport(unwrapOrThrow(result))
-      })
-      .catch((err) => {
-        if (cancelled) return
-        showError(err instanceof Error ? err.message : 'تعذّر تحميل تقرير المبيعات')
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [range, showError])
+  const queryKey = range ? `${range.from}|${range.to}` : null
+  const {
+    data: report,
+    error: loadError,
+    loading,
+    loadedQuery: loadedRange,
+    retry
+  } = useLatestRequest(
+    queryKey,
+    range,
+    async (query) =>
+      unwrapOrThrow(await window.api.reports.getSalesReport(query.from, query.to)),
+    'تعذّر تحميل تقرير المبيعات'
+  )
 
   async function handleExportExcel(): Promise<void> {
-    if (!range || !report) return
+    if (!loadedRange || !report || loadError) return
     setExporting(true)
     try {
-      await exportToExcel(`تقرير-المبيعات_${range.from}_الى_${range.to}.xlsx`, [
+      await exportToExcel(`تقرير-المبيعات_${loadedRange.from}_الى_${loadedRange.to}.xlsx`, [
         {
           name: 'الملخص',
           headers: ['البند', 'القيمة'],
@@ -95,7 +93,7 @@ export default function SalesReport(): JSX.Element {
   }
 
   async function handleExportPdf(): Promise<void> {
-    if (!range || !report) return
+    if (!loadedRange || !report || loadError) return
     setExporting(true)
     try {
       const rowsHtml = report.buckets
@@ -114,7 +112,7 @@ export default function SalesReport(): JSX.Element {
         <head><meta charset="utf-8" /></head>
         <body style="font-family: sans-serif; padding: 24px; color: #1e293b;">
           <h1 style="font-size: 20px; margin-bottom: 4px;">تقرير المبيعات</h1>
-          <p style="color: #64748b;">الفترة: ${formatDate(range.from, 'long')} - ${formatDate(range.to, 'long')}</p>
+          <p style="color: #64748b;">الفترة: ${formatDate(loadedRange.from, 'long')} - ${formatDate(loadedRange.to, 'long')}</p>
           <p>
             عدد الفواتير: ${report.invoiceCount} &nbsp;·&nbsp;
             إجمالي المبيعات: ${formatCurrency(report.totalSales)} &nbsp;·&nbsp;
@@ -137,7 +135,10 @@ export default function SalesReport(): JSX.Element {
         </html>
       `
 
-      await exportToPdf(`تقرير-المبيعات_${range.from}_الى_${range.to}.pdf`, html)
+      await exportToPdf(
+        `تقرير-المبيعات_${loadedRange.from}_الى_${loadedRange.to}.pdf`,
+        html
+      )
     } catch (err) {
       showError(err instanceof Error ? err.message : 'تعذّر تصدير الملف')
     } finally {
@@ -145,12 +146,13 @@ export default function SalesReport(): JSX.Element {
     }
   }
 
-  const exportDisabled = exporting || loading || !report
+  const exportDisabled =
+    exporting || !canExportLoadedResult(report, loadedRange, loading, loadError)
 
   return (
     <div className="sales-report">
       <div className="sales-report__toolbar">
-        <DateRangeFilter value={range} onChange={setRange} />
+        <DateRangeFilter value={range} onChange={setRange} storageKey="reports:sales:range" />
 
         <div className="sales-report__actions">
           <button type="button" onClick={handleExportExcel} disabled={exportDisabled}>
@@ -162,12 +164,20 @@ export default function SalesReport(): JSX.Element {
         </div>
       </div>
 
-      {loading ? (
-        <div className="sales-report__state">جارٍ التحميل...</div>
-      ) : !report ? (
-        <div className="sales-report__state">لا يوجد نتائج</div>
-      ) : (
-        <>
+      {tabs}
+
+      <div id="reports-panel-sales" role="tabpanel" aria-labelledby="reports-tab-sales">
+        {loading ? (
+          <div className="sales-report__state">جارٍ التحميل...</div>
+        ) : loadError ? (
+          <div className="sales-report__state reports__request-error" role="alert">
+            <span>{loadError}</span>
+            <button type="button" onClick={retry}>إعادة المحاولة</button>
+          </div>
+        ) : !report ? (
+          <div className="sales-report__state">لا يوجد نتائج</div>
+        ) : (
+          <>
           <div className="sales-report__summary">
             <div className="sales-report__card">
               <span className="sales-report__card-label">عدد الفواتير</span>
@@ -229,8 +239,9 @@ export default function SalesReport(): JSX.Element {
               </tbody>
             </table>
           )}
-        </>
-      )}
+          </>
+        )}
+      </div>
     </div>
   )
 }

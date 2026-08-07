@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router'
 import Badge from '../../components/shared/Badge'
 import { useToast } from '../../context/ToastContext'
 import { unwrapOrThrow } from '../../utils/ipcResult'
 import { formatCurrency, formatDate } from '../../utils/format'
-import type { DailyCashMovement } from '../../types/dailyCash'
+import type { DailyCashMovement, DailyCashStatus } from '../../types/dailyCash'
 import './Dashboard.css'
 
 // تاريخ اليوم بصيغة YYYY-MM-DD بالتوقيت المحلي (مش toISOString اللي بيحوّل لـ UTC
@@ -15,25 +15,23 @@ function todayLocal(): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
 }
 
-// كل ما تعرضه الشاشة بمكان واحد: تفصيل حركة اليوم وحالة إقفال الجرد من dailyCash:getSummary،
+// كل ما تعرضه الشاشة بمكان واحد: حركة جلسة الجرد الفعلية وحالتها،
 // وأربعة أعداد كل واحد منها طول قائمة راجعة من قناة موجودة أصلًا
 interface DashboardOverview {
   movement: DailyCashMovement
-  isClosed: boolean
+  cashStatus: DailyCashStatus
+  cashDate: string | null
   lowCount: number
   outCount: number
   repairedCount: number
   inProgressCount: number
 }
 
-// الصفحة الرئيسية: نظرة سريعة على يوم العمل الحالي فقط - بلا أي حساب خاص فيها.
+// الصفحة الرئيسية: نظرة سريعة على جلسة العمل الحالية - بلا أي حساب خاص فيها.
 //
-// 🔒 ما في أي قناة IPC ولا جدول جديد لهذه الشاشة: كل الأرقام تجي من قنوات قائمة
-// (dailyCash:getSummary للمبيعات وحالة الإقفال، inventory:getItems و maintenance:getRequests
-// بفلاتر الحالة الموجودة أصلًا، وعدد الأصناف/الطلبات هو طول القائمة الراجعة). ومبيعات اليوم
-// معروضة كما بترجع بـ movement بلا أي جمع أو طرح هون - معادلة "المتوقع" تبقى بوحدة الجرد
-// اليومي وحدها كما ينص قسم Daily Cash Module بالسمري.
-export default function Dashboard(): JSX.Element {
+// حالة الجرد لا تُستنتج من تاريخ اليوم: getActiveSummary يحدد المفتوح فعليًا،
+// وgetLatestSummary يوفّر آخر جلسة عند عدم وجود جلسة نشطة.
+export default function Dashboard(): React.JSX.Element {
   const navigate = useNavigate()
   const { showError } = useToast()
 
@@ -41,29 +39,40 @@ export default function Dashboard(): JSX.Element {
   const [overview, setOverview] = useState<DashboardOverview | null>(null)
   const [loading, setLoading] = useState(true)
 
-  // الخمس استدعاءات بالتوازي بحالة تحميل واحدة: ما في اعتماد بين أي اثنين منها،
+  // الاستدعاءات بالتوازي بحالة تحميل واحدة: ما في اعتماد بين أي اثنين منها،
   // فتشغيلها بالتتابع كان بيضاعف زمن فتح الشاشة بلا فايدة
   useEffect(() => {
     let cancelled = false
     setLoading(true)
 
     Promise.all([
-      window.api.dailyCash.getSummary(today),
-      window.api.inventory.getItems({ status: 'low' }),
-      window.api.inventory.getItems({ status: 'out' }),
-      window.api.maintenance.getRequests({ status: 'repaired' }),
-      window.api.maintenance.getRequests({ status: 'in_progress' })
+      window.api.dailyCash.getActiveSummary(),
+      window.api.dailyCash.getLatestSummary(),
+      window.api.inventory.getItemsCount({ status: 'low' }),
+      window.api.inventory.getItemsCount({ status: 'out' }),
+      window.api.maintenance.getRequestsCount({ status: 'repaired' }),
+      window.api.maintenance.getRequestsCount({ status: 'in_progress' })
     ])
-      .then(([summaryResult, lowResult, outResult, repairedResult, inProgressResult]) => {
+      .then(([activeResult, latestResult, lowResult, outResult, repairedResult, inProgressResult]) => {
         if (cancelled) return
-        const summary = unwrapOrThrow(summaryResult)
+        const active = unwrapOrThrow(activeResult)
+        const latest = unwrapOrThrow(latestResult)
+        const selectedSession = active ?? latest
         setOverview({
-          movement: summary.movement,
-          isClosed: summary.isClosed,
-          lowCount: unwrapOrThrow(lowResult).length,
-          outCount: unwrapOrThrow(outResult).length,
-          repairedCount: unwrapOrThrow(repairedResult).length,
-          inProgressCount: unwrapOrThrow(inProgressResult).length
+          movement: active?.movement ?? {
+            salesCash: 0,
+            returnsCash: 0,
+            maintenanceCash: 0,
+            salesVisa: 0,
+            returnsVisa: 0,
+            maintenanceVisa: 0
+          },
+          cashStatus: active ? 'open' : latest ? 'closed' : 'not_opened',
+          cashDate: selectedSession?.date ?? null,
+          lowCount: unwrapOrThrow(lowResult),
+          outCount: unwrapOrThrow(outResult),
+          repairedCount: unwrapOrThrow(repairedResult),
+          inProgressCount: unwrapOrThrow(inProgressResult)
         })
       })
       .catch((err) => {
@@ -78,7 +87,7 @@ export default function Dashboard(): JSX.Element {
     return () => {
       cancelled = true
     }
-  }, [today, showError])
+  }, [showError])
 
   const hasStockAlerts = (overview?.lowCount ?? 0) > 0 || (overview?.outCount ?? 0) > 0
   const hasReadyForPickup = (overview?.repairedCount ?? 0) > 0
@@ -86,7 +95,11 @@ export default function Dashboard(): JSX.Element {
   return (
     <div className="dashboard">
       <h1 className="dashboard__title">الرئيسية</h1>
-      <p className="dashboard__subtitle">نظرة سريعة على يوم {formatDate(today, 'long')}</p>
+      <p className="dashboard__subtitle">
+        {overview?.cashStatus === 'open' && overview.cashDate
+          ? `نظرة على جلسة الجرد المفتوحة باسم ${formatDate(overview.cashDate, 'long')}`
+          : `نظرة سريعة على يوم ${formatDate(today, 'long')}`}
+      </p>
 
       {loading ? (
         <div className="dashboard__state">جارٍ التحميل...</div>
@@ -94,9 +107,9 @@ export default function Dashboard(): JSX.Element {
         <div className="dashboard__state">لا يوجد نتائج</div>
       ) : (
         <>
-          {/* ---- مبيعات اليوم ---- */}
+          {/* ---- مبيعات جلسة الجرد المفتوحة ---- */}
           <section className="dashboard__section">
-            <h2 className="dashboard__section-title">مبيعات اليوم</h2>
+            <h2 className="dashboard__section-title">مبيعات الجرد المفتوح</h2>
             <div className="dashboard__cards">
               <div className="dashboard__card dashboard__card--cash">
                 <span className="dashboard__card-label">مبيعات كاش</span>
@@ -118,10 +131,18 @@ export default function Dashboard(): JSX.Element {
             <h2 className="dashboard__section-title">حالة الجرد</h2>
             <div className="dashboard__row">
               <div className="dashboard__status">
-                <span className="dashboard__card-label">جرد اليوم</span>
+                <span className="dashboard__card-label">
+                  {overview.cashDate ? `جرد ${formatDate(overview.cashDate)}` : 'الجرد'}
+                </span>
                 <Badge
-                  label={overview.isClosed ? 'مُقفل' : 'مفتوح'}
-                  variant={overview.isClosed ? 'success' : 'warning'}
+                  label={
+                    overview.cashStatus === 'open'
+                      ? 'مفتوح'
+                      : overview.cashStatus === 'closed'
+                        ? 'مُقفل'
+                        : 'لم يُفتح بعد'
+                  }
+                  variant={overview.cashStatus === 'open' ? 'success' : 'neutral'}
                 />
               </div>
               <button

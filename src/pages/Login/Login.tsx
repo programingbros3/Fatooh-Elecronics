@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router'
 import { useAuth } from '../../context/AuthContext'
 import './Login.css'
 
-export default function Login(): JSX.Element {
+export default function Login(): React.JSX.Element {
   const { login } = useAuth()
   const navigate = useNavigate()
   const [password, setPassword] = useState('')
@@ -59,7 +59,6 @@ export default function Login(): JSX.Element {
                 type="button"
                 className="login-field__toggle"
                 onClick={() => setShowPassword((v) => !v)}
-                tabIndex={-1}
                 aria-label={showPassword ? 'إخفاء كلمة السر' : 'إظهار كلمة السر'}
               >
                 {showPassword ? 'إخفاء' : 'إظهار'}

@@ -2,7 +2,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 16px;
+  margin-bottom: 18px;
 }
 
 .requests-list__toolbar > :first-child {
@@ -16,7 +16,7 @@
   font-size: 14px;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
 }
 
 .requests-list__table {
@@ -24,13 +24,14 @@
   border-collapse: collapse;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   overflow: hidden;
+  box-shadow: var(--shadow-sm);
 }
 
 .requests-list__table th,
 .requests-list__table td {
-  padding: 12px 16px;
+  padding: 14px 16px;
   text-align: right;
   border-bottom: 1px solid var(--color-border);
   font-size: 14px;
@@ -38,24 +39,51 @@
 }
 
 .requests-list__table th {
+  background-color: var(--color-surface-alt);
   color: var(--color-text-muted);
-  font-weight: 700;
+  font-weight: 800;
+  font-size: 12.5px;
 }
 
 .requests-list__row:hover {
-  background-color: var(--color-bg);
+  background-color: var(--color-surface-alt);
+  cursor: pointer;
+}
+
+.requests-list__row:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: -3px;
+  background-color: var(--color-accent-soft);
+}
+
+.requests-list__state--error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: var(--color-danger);
+}
+
+.requests-list__state--error button {
+  border: 1px solid var(--color-danger);
+  border-radius: var(--radius-sm);
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+  padding: 7px 14px;
+  font-weight: 700;
 }
 
 .requests-list__details {
-  background-color: transparent;
-  color: var(--color-accent);
-  border: 1px solid var(--color-accent);
+  background-color: var(--color-accent-soft);
+  color: var(--color-accent-hover);
+  border: none;
   border-radius: var(--radius-sm);
-  padding: 6px 14px;
+  padding: 7px 14px;
   font-size: 13px;
+  font-weight: 700;
 }
 
 .requests-list__details:hover {
   background-color: var(--color-accent);
-  color: var(--color-surface);
+  color: #ffffff;
 }

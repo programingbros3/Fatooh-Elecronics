@@ -4,6 +4,9 @@
 {
   appId: 'com.electronicsshop.app',
   productName: 'فتوح للإلكترونيات',
+  copyright: 'Copyright © 2026 Fatooh Electronics',
+  // التوقيع يُفعّل في CI عبر CSC_LINK وCSC_KEY_PASSWORD فقط؛ لا أسرار في المستودع.
+  forceCodeSigning: false,
   directories: {
     buildResources: 'resources'
   },
@@ -11,6 +14,8 @@
   asarUnpack: ['**/*.node'],
   win: {
     target: 'nsis',
+    icon: 'icon.png',
+    publisherName: 'Fatooh Electronics',
     artifactName: '${productName}-${version}-setup.${ext}'
   },
   nsis: {

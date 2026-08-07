@@ -19,7 +19,7 @@ export default function StatusFilterSelect<T extends string>({
   onChange,
   options,
   allLabel = 'الكل'
-}: StatusFilterSelectProps<T>): JSX.Element {
+}: StatusFilterSelectProps<T>): React.JSX.Element {
   return (
     <select
       className="status-filter-select"

@@ -7,6 +7,8 @@ export interface HoldToRevealHandlers {
   onMouseDown: () => void
   onMouseUp: () => void
   onMouseLeave: () => void
+  onToggle: () => void
+  onKeyDown: (event: React.KeyboardEvent) => void
 }
 
 // هوك عام لإخفاء أي قيمة حساسة (سعر شراء، سعر جملة...) خلف عنصر بديل (مثل "••••")
@@ -41,5 +43,17 @@ export function useHoldToReveal(delayMs: number = DEFAULT_REVEAL_DELAY_MS): Hold
     setIsRevealed(false)
   }, [clearPendingTimeout])
 
-  return { isRevealed, onMouseDown, onMouseUp, onMouseLeave }
+  const onToggle = useCallback(() => {
+    clearPendingTimeout()
+    setIsRevealed((current) => !current)
+  }, [clearPendingTimeout])
+
+  const onKeyDown = useCallback((event: React.KeyboardEvent) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      onToggle()
+    }
+  }, [onToggle])
+
+  return { isRevealed, onMouseDown, onMouseUp, onMouseLeave, onToggle, onKeyDown }
 }

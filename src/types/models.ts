@@ -121,8 +121,12 @@ export interface DailyCashCount {
   difference_cash: number | null
   difference_visa: number | null
   note: string | null
+  opened_by: number | null
+  opened_at: string | null
   closed_by: number | null
   closed_at: string | null
+  edited_by: number | null
+  edited_at: string | null
 }
 
 export interface CashWithdrawal {
@@ -157,5 +161,6 @@ export interface Transaction {
   amount: number
   payment_method: PaymentMethod
   reference_id: number | null
+  daily_cash_count_id: number | null
   created_at: string
 }

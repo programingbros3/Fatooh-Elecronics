@@ -8,10 +8,11 @@
   display: flex;
   align-items: flex-end;
   gap: 12px;
-  padding: 16px;
+  padding: 18px;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
 }
 
 .new-sale__picker-field {
@@ -33,7 +34,7 @@
 .new-sale__barcode {
   width: 200px;
   padding: 10px 12px;
-  border: 1px solid var(--color-border);
+  border: 1.5px solid var(--color-border);
   border-radius: var(--radius-sm);
   background-color: var(--color-surface);
   color: var(--color-text);
@@ -42,28 +43,32 @@
 
 .new-sale__toggle {
   display: flex;
+  background-color: var(--color-surface-alt);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
+  border-radius: var(--radius-full);
+  padding: 4px;
+  gap: 2px;
 }
 
 .new-sale__toggle-btn {
-  padding: 10px 18px;
-  background-color: var(--color-surface);
+  padding: 8px 18px;
+  background-color: transparent;
   color: var(--color-text-muted);
   border: none;
+  border-radius: var(--radius-full);
   font-size: 14px;
   font-weight: 700;
 }
 
 .new-sale__toggle-btn:hover {
-  background-color: var(--color-surface-alt);
+  color: var(--color-text);
 }
 
 .new-sale__toggle-btn--active,
 .new-sale__toggle-btn--active:hover {
   background-color: var(--color-accent);
-  color: var(--color-surface);
+  color: #ffffff;
+  box-shadow: var(--shadow-accent);
 }
 
 .new-sale__toggle--sm .new-sale__toggle-btn {
@@ -78,7 +83,7 @@
   font-size: 14px;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
 }
 
 .new-sale__table {
@@ -86,13 +91,14 @@
   border-collapse: collapse;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   overflow: hidden;
+  box-shadow: var(--shadow-sm);
 }
 
 .new-sale__table th,
 .new-sale__table td {
-  padding: 12px 16px;
+  padding: 13px 16px;
   text-align: right;
   border-bottom: 1px solid var(--color-border);
   font-size: 14px;
@@ -100,14 +106,16 @@
 }
 
 .new-sale__table th {
+  background-color: var(--color-surface-alt);
   color: var(--color-text-muted);
-  font-weight: 700;
+  font-weight: 800;
+  font-size: 12.5px;
 }
 
 .new-sale__qty {
   width: 80px;
-  padding: 6px 10px;
-  border: 1px solid var(--color-border);
+  padding: 7px 10px;
+  border: 1.5px solid var(--color-border);
   border-radius: var(--radius-sm);
   background-color: var(--color-surface);
   color: var(--color-text);
@@ -138,7 +146,7 @@
 .new-sale__warranty-duration {
   width: 55px;
   padding: 6px 8px;
-  border: 1px solid var(--color-border);
+  border: 1.5px solid var(--color-border);
   border-radius: var(--radius-sm);
   background-color: var(--color-surface);
   color: var(--color-text);
@@ -147,7 +155,7 @@
 
 .new-sale__warranty-unit {
   padding: 6px 8px;
-  border: 1px solid var(--color-border);
+  border: 1.5px solid var(--color-border);
   border-radius: var(--radius-sm);
   background-color: var(--color-surface);
   color: var(--color-text);
@@ -155,17 +163,18 @@
 }
 
 .new-sale__remove {
-  background-color: transparent;
+  background-color: var(--color-danger-soft);
   color: var(--color-danger);
-  border: 1px solid var(--color-danger);
+  border: none;
   border-radius: var(--radius-sm);
-  padding: 6px 14px;
+  padding: 7px 14px;
   font-size: 13px;
+  font-weight: 700;
 }
 
 .new-sale__remove:hover {
   background-color: var(--color-danger);
-  color: var(--color-surface);
+  color: #ffffff;
 }
 
 .new-sale__footer {
@@ -173,10 +182,11 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  padding: 16px;
+  padding: 18px;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
 }
 
 .new-sale__payment {
@@ -204,15 +214,15 @@
 .new-sale__total-row--final {
   padding-top: 10px;
   border-top: 1px solid var(--color-border);
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--color-primary);
+  font-size: 19px;
+  font-weight: 800;
+  color: var(--color-text);
 }
 
 .new-sale__discount {
   width: 120px;
   padding: 6px 10px;
-  border: 1px solid var(--color-border);
+  border: 1.5px solid var(--color-border);
   border-radius: var(--radius-sm);
   background-color: var(--color-surface);
   color: var(--color-text);
@@ -221,13 +231,46 @@
 }
 
 .new-sale__submit-error {
-  background-color: color-mix(in srgb, var(--color-danger) 8%, transparent);
+  background-color: var(--color-danger-soft);
   border: 1px solid var(--color-danger);
   color: var(--color-danger);
   font-size: 13px;
   padding: 10px 12px;
   border-radius: var(--radius-sm);
   text-align: center;
+}
+
+.new-sale__notice {
+  background-color: var(--color-warning-soft);
+  border: 1px solid var(--color-warning);
+  color: var(--color-text);
+  font-size: 13px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  text-align: center;
+}
+
+.new-sale__price-change {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  white-space: normal;
+}
+
+.new-sale__price-change button {
+  border: 1px solid var(--color-warning);
+  border-radius: var(--radius-sm);
+  background: var(--color-warning-soft);
+  color: var(--color-text);
+  padding: 5px 8px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.new-sale__price-old {
+  color: var(--color-text-muted);
+  text-decoration: line-through;
 }
 
 .new-sale__actions {
@@ -240,9 +283,10 @@
   padding: 10px 20px;
   background-color: transparent;
   color: var(--color-text-muted);
-  border: 1px solid var(--color-border);
+  border: 1.5px solid var(--color-border);
   border-radius: var(--radius-sm);
   font-size: 14px;
+  font-weight: 700;
 }
 
 .new-sale__cancel:hover:not(:disabled) {
@@ -250,14 +294,14 @@
 }
 
 .new-sale__submit {
-  padding: 10px 32px;
+  padding: 11px 34px;
   background-color: var(--color-accent);
-  color: var(--color-surface);
+  color: #ffffff;
   border: none;
   border-radius: var(--radius-sm);
   font-size: 14px;
-  font-weight: 700;
-  box-shadow: var(--shadow-sm);
+  font-weight: 800;
+  box-shadow: var(--shadow-accent);
 }
 
 .new-sale__submit:hover:not(:disabled) {

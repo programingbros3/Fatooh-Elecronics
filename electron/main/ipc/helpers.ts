@@ -1,7 +1,10 @@
+import { ipcMain, type IpcMainInvokeEvent } from 'electron'
+import { requireAuthenticatedSession } from '../auth/session'
+import { BusinessError } from './errors'
 import type { IpcResult } from './types'
 
 // خطأ لمنطق العمل (مثل حذف صنف مرتبط بفاتورة) — رسالته تصل للمستخدم كما هي دون تحويل
-export class BusinessError extends Error {}
+export { BusinessError } from './errors'
 
 // رسالة افتراضية لأي خطأ غير متوقع أو غير معروف
 const FALLBACK_MESSAGE = 'حدث خطأ غير متوقع، حاول مرة أخرى'
@@ -58,4 +61,21 @@ export function handleIpc<T>(fn: () => T | Promise<T>): IpcResult<T> | Promise<I
   } catch (error) {
     return { success: false, error: toArabicErrorMessage(error) }
   }
+}
+
+type ProtectedListener = (event: IpcMainInvokeEvent, ...args: any[]) => any
+
+// نقطة التسجيل الوحيدة للقنوات المحمية. التحقق يحدث قبل تشغيل callback نفسه، وبالتالي
+// لا تستطيع قناة قراءة أو كتابة لمس قاعدة البيانات إذا لم توجد جلسة main-process صالحة.
+export function registerProtectedIpc(channel: string, listener: ProtectedListener): void {
+  ipcMain.handle(channel, (event, ...args) => {
+    try {
+      requireAuthenticatedSession(event)
+      return listener(event, ...args)
+    } catch (error) {
+      return handleIpc<never>(() => {
+        throw error
+      })
+    }
+  })
 }

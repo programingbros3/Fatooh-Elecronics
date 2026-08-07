@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { SearchIcon } from './icons'
 import './SearchInput.css'
 
 interface SearchInputProps {
@@ -10,12 +11,13 @@ interface SearchInputProps {
 
 // خانة بحث عامة بـ debounce مدمج - onChange ينعاد استدعاؤه بس بعد ما يهدأ الكتابة
 // بدون أي مكتبة خارجية (ما في lodash بالمشروع)
+// Enter بيفلش القيمة فورًا بدون انتظار الـ debounce
 export default function SearchInput({
   value,
   onChange,
   placeholder,
   debounceMs = 300
-}: SearchInputProps): JSX.Element {
+}: SearchInputProps): React.JSX.Element {
   const [localValue, setLocalValue] = useState(value)
 
   useEffect(() => {
@@ -28,12 +30,18 @@ export default function SearchInput({
   }, [localValue, debounceMs, onChange])
 
   return (
-    <input
-      type="text"
-      className="search-input"
-      value={localValue}
-      onChange={(e) => setLocalValue(e.target.value)}
-      placeholder={placeholder}
-    />
+    <div className="search-input-wrap">
+      <SearchIcon className="search-input__icon" />
+      <input
+        type="text"
+        className="search-input"
+        value={localValue}
+        onChange={(e) => setLocalValue(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') onChange(localValue)
+        }}
+        placeholder={placeholder}
+      />
+    </div>
   )
 }

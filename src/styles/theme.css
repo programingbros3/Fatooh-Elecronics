@@ -1,43 +1,92 @@
 @font-face {
   font-family: 'Tajawal';
   src: local('Tajawal');
-  font-weight: 400 700;
+  font-weight: 400 900;
 }
 
 :root {
-  /* Brand — deep slate for structure/headings, teal for actions/focus */
-  --color-primary: #0f172a;
-  --color-primary-hover: #1e293b;
-  --color-accent: #0d9488;
-  --color-accent-hover: #0f766e;
-  --color-accent-soft: #e6f6f4;
+  /* Brand — deep ink for structure, vivid orange for action/focus (bold retail/POS) */
+  --color-primary: #15161c;
+  --color-primary-hover: #24262f;
+  --color-accent: #ff6a1f;
+  --color-accent-hover: #e85a0f;
+  --color-accent-soft: #ffe7d6;
+  --color-accent-text: #ffffff;
 
   /* Semantic */
-  --color-success: #16a34a;
-  --color-success-hover: #15803d;
-  --color-warning: #f59e0b;
-  --color-danger: #dc2626;
-  --color-danger-hover: #b91c1c;
-  /* درجة فاتحة من الأحمر، للنص التحذيري فوق خلفية داكنة (زر الخروج بالشريط الجانبي) */
-  --color-danger-soft: #fca5a5;
+  --color-success: #1fa971;
+  --color-success-hover: #178757;
+  --color-success-soft: #dcf7ec;
+  --color-warning: #f5b400;
+  --color-warning-soft: #fff3d1;
+  --color-danger: #ef4444;
+  --color-danger-hover: #dc2626;
+  --color-danger-soft: #fde0e0;
 
   /* Neutrals */
-  --color-bg: #f6f7f9;
+  --color-bg: #f4f1ec;
   --color-surface: #ffffff;
-  --color-surface-alt: #f1f5f9;
-  --color-border: #e2e8f0;
-  --color-text: #1e293b;
-  --color-text-muted: #64748b;
+  --color-surface-alt: #f7f4ee;
+  --color-surface-raised: #ffffff;
+  --color-border: #e9e2d6;
+  --color-input-border: #d8cfbe;
+  --color-text: #1c1d22;
+  --color-text-muted: #726d63;
+  --color-rail-bg: #15161c;
+  --color-rail-text: #b9b8c6;
+  --color-rail-text-active: #ffffff;
 
-  /* Shape & elevation */
-  --radius: 12px;
-  --radius-sm: 8px;
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
-  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
-  --shadow-lg: 0 24px 60px rgba(15, 23, 42, 0.18);
+  /* Shape & elevation — bigger radii, punchier shadows for a bold POS feel */
+  --radius-lg: 20px;
+  --radius: 14px;
+  --radius-sm: 10px;
+  --radius-full: 999px;
+  --shadow-sm: 0 1px 2px rgba(21, 22, 28, 0.06);
+  --shadow-md: 0 10px 24px rgba(21, 22, 28, 0.08);
+  --shadow-lg: 0 24px 56px rgba(21, 22, 28, 0.16);
+  --shadow-accent: 0 10px 22px rgba(255, 106, 31, 0.32);
+
+  /* Layout */
+  --rail-width: 84px;
+  --topbar-height: 72px;
 
   --transition: 160ms ease;
   --font-main: 'Tajawal', sans-serif;
+}
+
+:root[data-theme='dark'] {
+  --color-primary: #0b0c10;
+  --color-primary-hover: #1a1c24;
+  --color-accent: #ff7a33;
+  --color-accent-hover: #ff8f52;
+  --color-accent-soft: #402511;
+  --color-accent-text: #ffffff;
+
+  --color-success: #34c98a;
+  --color-success-hover: #2bab74;
+  --color-success-soft: #123425;
+  --color-warning: #f5b400;
+  --color-warning-soft: #3a2c05;
+  --color-danger: #f87171;
+  --color-danger-hover: #ef4444;
+  --color-danger-soft: #3a1618;
+
+  --color-bg: #0e0f13;
+  --color-surface: #1a1b22;
+  --color-surface-alt: #21222b;
+  --color-surface-raised: #24252f;
+  --color-border: #2d2e39;
+  --color-input-border: #3a3c4a;
+  --color-text: #f1f1f4;
+  --color-text-muted: #9a9aa8;
+  --color-rail-bg: #0b0c10;
+  --color-rail-text: #82828f;
+  --color-rail-text-active: #ffffff;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 10px 24px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 24px 56px rgba(0, 0, 0, 0.5);
+  --shadow-accent: 0 10px 22px rgba(255, 122, 51, 0.4);
 }
 
 * {
@@ -50,6 +99,14 @@ body,
   height: 100%;
 }
 
+html {
+  color-scheme: light;
+}
+
+html[data-theme='dark'] {
+  color-scheme: dark;
+}
+
 body {
   margin: 0;
   direction: rtl;
@@ -57,17 +114,22 @@ body {
   background-color: var(--color-bg);
   color: var(--color-text);
   -webkit-font-smoothing: antialiased;
+  transition: background-color var(--transition), color var(--transition);
 }
 
 button,
 input,
 select {
   font-family: inherit;
+  /* بدون هيك، الـ line-height الافتراضي لـ button بيطلع أطول بكثير من input/select
+     بنفس font-size ونفس padding (فرق شفناه بالفعل بأشرطة فلاتر التقارير)، فبيصير
+     اختلاف ارتفاع محسوس بين الأزرار وباقي عناصر الفورم جنبها بأي صف واحد */
+  line-height: 1.2;
 }
 
 button {
   cursor: pointer;
-  transition: background-color var(--transition), border-color var(--transition), color var(--transition), box-shadow var(--transition);
+  transition: background-color var(--transition), border-color var(--transition), color var(--transition), box-shadow var(--transition), transform var(--transition);
 }
 
 button:disabled {
@@ -85,4 +147,29 @@ button:focus-visible {
   outline: none;
   border-color: var(--color-accent);
   box-shadow: 0 0 0 3px var(--color-accent-soft);
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: var(--color-border);
+  border-radius: var(--radius-full);
+}
+
+/* أثناء تحميل حزمة صفحة مسار (React.lazy) - نفس نمط ".inventory-page__state"
+   لكن بمستوى App.tsx (خارج تخطيط أي صفحة محددة) */
+.route-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  color: var(--color-text-muted);
+  font-size: 14px;
 }

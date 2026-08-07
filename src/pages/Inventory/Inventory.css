@@ -1,6 +1,7 @@
 .inventory-page__title {
-  font-size: 20px;
-  color: var(--color-primary);
+  font-size: 24px;
+  font-weight: 800;
+  color: var(--color-text);
   margin: 0 0 20px;
 }
 
@@ -8,7 +9,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 16px;
+  margin-bottom: 18px;
 }
 
 .inventory-page__toolbar > :first-child {
@@ -17,47 +18,49 @@
 
 .inventory-page__select {
   padding: 10px 14px;
-  border: 1px solid var(--color-border);
+  border: 1.5px solid var(--color-border);
   border-radius: var(--radius-sm);
   background-color: var(--color-surface);
   color: var(--color-text);
   font-size: 14px;
+  font-weight: 600;
 }
 
 .inventory-page__select:focus-visible {
   border-color: var(--color-accent);
 }
 
-.inventory-page__receive-btn {
+.inventory-page__categories-btn {
   white-space: nowrap;
   padding: 10px 18px;
-  background-color: transparent;
-  color: var(--color-accent);
-  border: 1px solid var(--color-accent);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  border: 1.5px solid var(--color-border);
   border-radius: var(--radius-sm);
   font-size: 14px;
   font-weight: 700;
 }
 
-.inventory-page__receive-btn:hover {
-  background-color: var(--color-accent);
-  color: var(--color-surface);
+.inventory-page__categories-btn:hover {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
 }
 
 .inventory-page__add-btn {
   white-space: nowrap;
-  padding: 10px 18px;
+  padding: 10px 20px;
   background-color: var(--color-accent);
-  color: var(--color-surface);
+  color: var(--color-accent-text);
   border: none;
   border-radius: var(--radius-sm);
   font-size: 14px;
-  font-weight: 700;
-  box-shadow: var(--shadow-sm);
+  font-weight: 800;
+  box-shadow: var(--shadow-accent);
 }
 
 .inventory-page__add-btn:hover {
   background-color: var(--color-accent-hover);
+  transform: translateY(-1px);
 }
 
 .inventory-page__state {
@@ -67,7 +70,7 @@
   font-size: 14px;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
 }
 
 .inventory-table {
@@ -75,13 +78,14 @@
   border-collapse: collapse;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   overflow: hidden;
+  box-shadow: var(--shadow-sm);
 }
 
 .inventory-table th,
 .inventory-table td {
-  padding: 12px 16px;
+  padding: 14px 16px;
   text-align: right;
   border-bottom: 1px solid var(--color-border);
   font-size: 14px;
@@ -89,12 +93,42 @@
 }
 
 .inventory-table th {
+  background-color: var(--color-surface-alt);
   color: var(--color-text-muted);
-  font-weight: 700;
+  font-weight: 800;
+  font-size: 12.5px;
 }
 
 .inventory-table__row:hover {
-  background-color: var(--color-bg);
+  background-color: var(--color-surface-alt);
+  cursor: pointer;
+}
+
+.inventory-table__row:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: -3px;
+  background-color: var(--color-accent-soft);
+}
+
+.inventory-page__state--error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: var(--color-danger);
+}
+
+.inventory-page__state--error button {
+  border: 1px solid var(--color-danger);
+  border-radius: var(--radius-sm);
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+  padding: 7px 14px;
+  font-weight: 700;
+}
+
+.inventory-table__row:last-child td {
+  border-bottom: none;
 }
 
 .inventory-table__price {
@@ -107,16 +141,39 @@
   letter-spacing: 1px;
 }
 
-.inventory-table__edit {
-  background-color: transparent;
-  color: var(--color-accent);
-  border: 1px solid var(--color-accent);
-  border-radius: var(--radius-sm);
-  padding: 6px 14px;
-  font-size: 13px;
+.inventory-table__actions {
+  display: flex;
+  gap: 8px;
 }
 
-.inventory-table__edit:hover {
+.inventory-table__edit,
+.inventory-table__receive {
+  background-color: var(--color-accent-soft);
+  color: var(--color-accent-hover);
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.inventory-table__edit:hover,
+.inventory-table__receive:hover {
   background-color: var(--color-accent);
-  color: var(--color-surface);
+  color: var(--color-accent-text);
+}
+
+.inventory-table__delete {
+  background-color: var(--color-danger-soft);
+  color: var(--color-danger);
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.inventory-table__delete:hover {
+  background-color: var(--color-danger);
+  color: #ffffff;
 }

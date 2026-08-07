@@ -58,7 +58,8 @@ export function toWarranty(record: WarrantyRecord): Warranty {
   return {
     durationValue: record.duration_value,
     durationUnit: record.duration_unit,
-    startDate: record.start_date
+    startDate: record.start_date,
+    endDate: record.end_date
   }
 }
 
@@ -71,6 +72,10 @@ export interface MaintenanceRequestDetails {
 export interface MaintenanceFilters {
   status?: MaintenanceStatus
   search?: string // اسم الزبون أو رقمه أو اسم الجهاز
+  from?: string // YYYY-MM-DD، على delivered_at - تستخدمها شاشة "الفواتير" الموحّدة
+  to?: string // YYYY-MM-DD، على delivered_at
+  limit?: number
+  offset?: number
 }
 
 export interface CreateMaintenanceRequestData {
@@ -80,7 +85,6 @@ export interface CreateMaintenanceRequestData {
   issue_description?: string | null
   min_price?: number
   price_type?: PriceType
-  created_by?: number
 }
 
 export interface CreateMaintenanceOperationData {

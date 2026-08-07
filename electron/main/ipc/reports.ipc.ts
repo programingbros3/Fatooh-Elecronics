@@ -1,10 +1,17 @@
 import fs from 'node:fs'
-import { ipcMain, dialog, BrowserWindow } from 'electron'
+import { dialog, BrowserWindow } from 'electron'
 import type Database from 'better-sqlite3'
-import { handleIpc } from './helpers'
+import { BusinessError, handleIpc, registerProtectedIpc } from './helpers'
 import { itemStatusCondition, itemStatusOf, type Item, type ItemStatus } from './inventory.ipc'
 import { roundMoney } from './sales.ipc'
 import type { MaintenanceStatus } from './maintenance.ipc'
+import {
+  businessDateForInstant,
+  businessDateRangeUtcBounds,
+  getShopTimezone,
+  parseStoredUtcTimestamp
+} from '../domain/time'
+import { fromMinor } from '../domain/money'
 
 export interface InventoryStatusFilters {
   from?: string // YYYY-MM-DD - يُطبَّق على last_received_at، انظر "Inventory Status Report" بالسمري
@@ -45,6 +52,7 @@ export interface ProfitReportResult {
   netProfit: number // netSales - cogs - تصحيح المرتجعات
   granularity: 'day' | 'month'
   buckets: ProfitReportBucket[]
+  hasEstimatedCostBasis: boolean
 }
 
 const MONTH_BUCKET_THRESHOLD_DAYS = 31
@@ -57,8 +65,13 @@ function resolveGranularity(from: string, to: string): 'day' | 'month' {
   return daySpan > MONTH_BUCKET_THRESHOLD_DAYS ? 'month' : 'day'
 }
 
-function bucketKeyOf(dateTime: string, granularity: 'day' | 'month'): string {
-  return granularity === 'month' ? dateTime.slice(0, 7) : dateTime.slice(0, 10)
+function bucketKeyOf(
+  dateTime: string,
+  granularity: 'day' | 'month',
+  timezone: string
+): string {
+  const businessDate = businessDateForInstant(parseStoredUtcTimestamp(dateTime), timezone)
+  return granularity === 'month' ? businessDate.slice(0, 7) : businessDate
 }
 
 // دالة واحدة مغلَّفة وقابلة للاختبار (بمعزل عن ipcMain) تحسب تقرير الأرباح كاملاً.
@@ -75,28 +88,40 @@ export function computeProfitReport(
   from: string,
   to: string
 ): ProfitReportResult {
+  const { startUtc, endUtcExclusive } = businessDateRangeUtcBounds(
+    from,
+    to,
+    getShopTimezone(db)
+  )
+  const timezone = getShopTimezone(db)
   const invoiceRows = db
     .prepare(
-      `SELECT id, created_at, discount_amount, total_amount
+      `SELECT id, created_at, discount_amount_minor, total_amount_minor
        FROM invoices
-       WHERE date(created_at) >= ? AND date(created_at) <= ?`
+       WHERE created_at >= ? AND created_at < ?`
     )
-    .all(from, to) as {
+    .all(startUtc, endUtcExclusive) as {
     id: number
     created_at: string
-    discount_amount: number
-    total_amount: number
+    discount_amount_minor: number
+    total_amount_minor: number
   }[]
 
   const lineRows = db
     .prepare(
-      `SELECT ii.invoice_id, ii.quantity, ii.line_total, i.purchase_price
+      `SELECT ii.invoice_id, ii.gross_line_total_minor, ii.net_line_revenue_minor,
+              ii.historical_cogs_minor, ii.cost_basis_estimated
        FROM invoice_items ii
        JOIN invoices inv ON inv.id = ii.invoice_id
-       JOIN items i ON i.id = ii.item_id
-       WHERE date(inv.created_at) >= ? AND date(inv.created_at) <= ?`
+       WHERE inv.created_at >= ? AND inv.created_at < ?`
     )
-    .all(from, to) as { invoice_id: number; quantity: number; line_total: number; purchase_price: number }[]
+    .all(startUtc, endUtcExclusive) as {
+    invoice_id: number
+    gross_line_total_minor: number
+    net_line_revenue_minor: number
+    historical_cogs_minor: number | null
+    cost_basis_estimated: number
+  }[]
 
   // تصحيح المرتجعات يُفلتَر بتاريخ صف returns نفسه لا بتاريخ الفاتورة الأصلية - مرتجع
   // بهالفترة على فاتورة من فترة سابقة لازم يقلّل ربح هالفترة، لأن الاسترجاع صار فعليًا الآن.
@@ -105,22 +130,32 @@ export function computeProfitReport(
   // بقسم Sales Module) وهاد التصحيح البسيط هون يتعمّد تجاهل ذاك التوزيع.
   const returnRows = db
     .prepare(
-      `SELECT r.created_at, r.quantity, ii.unit_price, i.purchase_price
+      `SELECT r.created_at, r.amount_minor, r.returned_cogs_minor,
+              ii.cost_basis_estimated
        FROM returns r
-       JOIN invoice_items ii ON ii.invoice_id = r.original_invoice_id AND ii.item_id = r.item_id
-       JOIN items i ON i.id = r.item_id
-       WHERE date(r.created_at) >= ? AND date(r.created_at) <= ?`
+       JOIN invoice_items ii ON ii.id = r.invoice_item_id
+       WHERE r.created_at >= ? AND r.created_at < ?`
     )
-    .all(from, to) as { created_at: string; quantity: number; unit_price: number; purchase_price: number }[]
+    .all(startUtc, endUtcExclusive) as {
+    created_at: string
+    amount_minor: number
+    returned_cogs_minor: number | null
+    cost_basis_estimated: number
+  }[]
 
-  const grossRevenue = roundMoney(lineRows.reduce((sum, line) => sum + line.line_total, 0))
-  const totalDiscounts = roundMoney(invoiceRows.reduce((sum, inv) => sum + inv.discount_amount, 0))
-  const netSales = roundMoney(invoiceRows.reduce((sum, inv) => sum + inv.total_amount, 0))
-  const cogs = roundMoney(lineRows.reduce((sum, line) => sum + line.purchase_price * line.quantity, 0))
-  const returnsCorrection = roundMoney(
-    returnRows.reduce((sum, r) => sum + (r.unit_price - r.purchase_price) * r.quantity, 0)
-  )
-  const netProfit = roundMoney(netSales - cogs - returnsCorrection)
+  const grossRevenueMinor = lineRows.reduce((sum, line) => sum + line.gross_line_total_minor, 0)
+  const totalDiscountsMinor = invoiceRows.reduce((sum, inv) => sum + inv.discount_amount_minor, 0)
+  const netSalesMinor = invoiceRows.reduce((sum, inv) => sum + inv.total_amount_minor, 0)
+  const soldCogsMinor = lineRows.reduce((sum, line) => sum + (line.historical_cogs_minor ?? 0), 0)
+  const refundedRevenueMinor = returnRows.reduce((sum, row) => sum + row.amount_minor, 0)
+  const returnedCogsMinor = returnRows.reduce((sum, row) => sum + (row.returned_cogs_minor ?? 0), 0)
+  const netCogsMinor = soldCogsMinor - returnedCogsMinor
+  const netProfitMinor = netSalesMinor - refundedRevenueMinor - netCogsMinor
+  const grossRevenue = fromMinor(grossRevenueMinor)
+  const totalDiscounts = fromMinor(totalDiscountsMinor)
+  const netSales = fromMinor(netSalesMinor)
+  const cogs = fromMinor(netCogsMinor)
+  const netProfit = fromMinor(netProfitMinor)
 
   const granularity = resolveGranularity(from, to)
 
@@ -130,18 +165,19 @@ export function computeProfitReport(
   const correctionByBucket = new Map<string, number>()
 
   for (const inv of invoiceRows) {
-    const key = bucketKeyOf(inv.created_at, granularity)
-    revenueByBucket.set(key, (revenueByBucket.get(key) ?? 0) + inv.total_amount)
+    const key = bucketKeyOf(inv.created_at, granularity, timezone)
+    revenueByBucket.set(key, (revenueByBucket.get(key) ?? 0) + inv.total_amount_minor)
   }
   for (const line of lineRows) {
     const createdAt = invoiceCreatedAtById.get(line.invoice_id)
     if (!createdAt) continue
-    const key = bucketKeyOf(createdAt, granularity)
-    cogsByBucket.set(key, (cogsByBucket.get(key) ?? 0) + line.purchase_price * line.quantity)
+    const key = bucketKeyOf(createdAt, granularity, timezone)
+    cogsByBucket.set(key, (cogsByBucket.get(key) ?? 0) + (line.historical_cogs_minor ?? 0))
   }
   for (const r of returnRows) {
-    const key = bucketKeyOf(r.created_at, granularity)
-    correctionByBucket.set(key, (correctionByBucket.get(key) ?? 0) + (r.unit_price - r.purchase_price) * r.quantity)
+    const key = bucketKeyOf(r.created_at, granularity, timezone)
+    revenueByBucket.set(key, (revenueByBucket.get(key) ?? 0) - r.amount_minor)
+    cogsByBucket.set(key, (cogsByBucket.get(key) ?? 0) - (r.returned_cogs_minor ?? 0))
   }
 
   const periods = [
@@ -154,13 +190,24 @@ export function computeProfitReport(
     const correction = correctionByBucket.get(period) ?? 0
     return {
       period,
-      revenue: roundMoney(revenue),
-      cogs: roundMoney(bucketCogs),
-      profit: roundMoney(revenue - bucketCogs - correction)
+      revenue: fromMinor(revenue),
+      cogs: fromMinor(bucketCogs),
+      profit: fromMinor(revenue - bucketCogs - correction)
     }
   })
 
-  return { grossRevenue, totalDiscounts, netSales, cogs, netProfit, granularity, buckets }
+  return {
+    grossRevenue,
+    totalDiscounts,
+    netSales,
+    cogs,
+    netProfit,
+    granularity,
+    buckets,
+    hasEstimatedCostBasis:
+      lineRows.some((line) => line.cost_basis_estimated === 1) ||
+      returnRows.some((row) => row.cost_basis_estimated === 1)
+  }
 }
 
 export interface SalesReportBucket {
@@ -192,17 +239,23 @@ export interface SalesReportResult {
 // لكن بخطوة إضافية غير مفيدة. الجرد اليومي (لاحقًا) هو من سيقرأ transactions حصرًا لأن كل
 // ما يحتاجه هو "المتوقع نقدًا/فيزا" البسيط - راجع "The transactions Table" أعلى هذا الملف.
 export function computeSalesReport(db: Database.Database, from: string, to: string): SalesReportResult {
+  const { startUtc, endUtcExclusive } = businessDateRangeUtcBounds(
+    from,
+    to,
+    getShopTimezone(db)
+  )
+  const timezone = getShopTimezone(db)
   const invoiceRows = db
     .prepare(
-      `SELECT id, created_at, discount_amount, total_amount, payment_method
+      `SELECT id, created_at, discount_amount_minor, total_amount_minor, payment_method
        FROM invoices
-       WHERE date(created_at) >= ? AND date(created_at) <= ?`
+       WHERE created_at >= ? AND created_at < ?`
     )
-    .all(from, to) as {
+    .all(startUtc, endUtcExclusive) as {
     id: number
     created_at: string
-    discount_amount: number
-    total_amount: number
+    discount_amount_minor: number
+    total_amount_minor: number
     payment_method: 'cash' | 'visa'
   }[]
 
@@ -210,28 +263,28 @@ export function computeSalesReport(db: Database.Database, from: string, to: stri
   // بتاريخ الفاتورة الأصلية - مرتجع بهالفترة على فاتورة من فترة سابقة لازم يقلّل صافي
   // مبيعات هالفترة، لأن الاسترجاع صار فعليًا الآن.
   const returnRows = db
-    .prepare(`SELECT amount FROM returns WHERE date(created_at) >= ? AND date(created_at) <= ?`)
-    .all(from, to) as { amount: number }[]
+    .prepare(`SELECT amount_minor FROM returns WHERE created_at >= ? AND created_at < ?`)
+    .all(startUtc, endUtcExclusive) as { amount_minor: number }[]
 
   const invoiceCount = invoiceRows.length
-  const totalSales = roundMoney(invoiceRows.reduce((sum, inv) => sum + inv.total_amount, 0))
-  const totalDiscounts = roundMoney(invoiceRows.reduce((sum, inv) => sum + inv.discount_amount, 0))
+  const totalSales = fromMinor(invoiceRows.reduce((sum, inv) => sum + inv.total_amount_minor, 0))
+  const totalDiscounts = fromMinor(invoiceRows.reduce((sum, inv) => sum + inv.discount_amount_minor, 0))
   const averageInvoiceValue = invoiceCount > 0 ? roundMoney(totalSales / invoiceCount) : 0
   const cashTotal = roundMoney(
-    invoiceRows.filter((inv) => inv.payment_method === 'cash').reduce((sum, inv) => sum + inv.total_amount, 0)
+    invoiceRows.filter((inv) => inv.payment_method === 'cash').reduce((sum, inv) => sum + fromMinor(inv.total_amount_minor), 0)
   )
   const visaTotal = roundMoney(
-    invoiceRows.filter((inv) => inv.payment_method === 'visa').reduce((sum, inv) => sum + inv.total_amount, 0)
+    invoiceRows.filter((inv) => inv.payment_method === 'visa').reduce((sum, inv) => sum + fromMinor(inv.total_amount_minor), 0)
   )
-  const totalReturns = roundMoney(returnRows.reduce((sum, r) => sum + r.amount, 0))
+  const totalReturns = fromMinor(returnRows.reduce((sum, r) => sum + r.amount_minor, 0))
   const netSales = roundMoney(totalSales - totalReturns)
 
   const granularity = resolveGranularity(from, to)
   const salesByBucket = new Map<string, number>()
   const countByBucket = new Map<string, number>()
   for (const inv of invoiceRows) {
-    const key = bucketKeyOf(inv.created_at, granularity)
-    salesByBucket.set(key, (salesByBucket.get(key) ?? 0) + inv.total_amount)
+    const key = bucketKeyOf(inv.created_at, granularity, timezone)
+    salesByBucket.set(key, (salesByBucket.get(key) ?? 0) + fromMinor(inv.total_amount_minor))
     countByBucket.set(key, (countByBucket.get(key) ?? 0) + 1)
   }
 
@@ -295,13 +348,18 @@ export function computeMaintenanceReport(
   from: string,
   to: string
 ): MaintenanceReportResult {
+  const { startUtc, endUtcExclusive } = businessDateRangeUtcBounds(
+    from,
+    to,
+    getShopTimezone(db)
+  )
   const receivedRows = db
     .prepare(
       `SELECT status
        FROM maintenance_requests
-       WHERE date(received_at) >= ? AND date(received_at) <= ?`
+       WHERE received_at >= ? AND received_at < ?`
     )
-    .all(from, to) as { status: MaintenanceStatus }[]
+    .all(startUtc, endUtcExclusive) as { status: MaintenanceStatus }[]
 
   const statusBreakdown: MaintenanceReportStatusBreakdown = {
     in_progress: 0,
@@ -320,9 +378,9 @@ export function computeMaintenanceReport(
     .prepare(
       `SELECT total_amount, payment_method
        FROM maintenance_requests
-       WHERE status = 'delivered' AND date(delivered_at) >= ? AND date(delivered_at) <= ?`
+       WHERE status = 'delivered' AND delivered_at >= ? AND delivered_at < ?`
     )
-    .all(from, to) as { total_amount: number; payment_method: 'cash' | 'visa' }[]
+    .all(startUtc, endUtcExclusive) as { total_amount: number; payment_method: 'cash' | 'visa' }[]
 
   const deliveredCount = deliveredRows.length
   const totalRevenue = roundMoney(deliveredRows.reduce((sum, r) => sum + r.total_amount, 0))
@@ -397,22 +455,32 @@ export function computeTopBottomProductsReport(
   to: string,
   limit?: number
 ): TopBottomProductsResult {
-  const effectiveLimit = Math.max(1, Math.floor(limit ?? DEFAULT_TOP_BOTTOM_LIMIT))
+  const requestedLimit = limit ?? DEFAULT_TOP_BOTTOM_LIMIT
+  if (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 100) {
+    throw new BusinessError('عدد المنتجات المطلوب لازم يكون بين 1 و100')
+  }
+  const effectiveLimit = requestedLimit
+  const { startUtc, endUtcExclusive } = businessDateRangeUtcBounds(
+    from,
+    to,
+    getShopTimezone(db)
+  )
 
   const lineRows = db
     .prepare(
-      `SELECT ii.item_id, ii.quantity, ii.line_total, i.purchase_price, i.name, c.name AS category_name
+      `SELECT ii.item_id, ii.quantity, ii.net_line_revenue_minor,
+              ii.historical_cogs_minor, i.name, c.name AS category_name
        FROM invoice_items ii
        JOIN invoices inv ON inv.id = ii.invoice_id
        JOIN items i ON i.id = ii.item_id
        JOIN categories c ON c.id = i.category_id
-       WHERE date(inv.created_at) >= ? AND date(inv.created_at) <= ?`
+       WHERE inv.created_at >= ? AND inv.created_at < ?`
     )
-    .all(from, to) as {
+    .all(startUtc, endUtcExclusive) as {
     item_id: number
     quantity: number
-    line_total: number
-    purchase_price: number
+    net_line_revenue_minor: number
+    historical_cogs_minor: number | null
     name: string
     category_name: string
   }[]
@@ -428,26 +496,30 @@ export function computeTopBottomProductsReport(
   // وإخفاؤه كان بيخلّي مجاميع هذا التقرير غير متسقة مع تقرير الأرباح لنفس الفترة.
   const returnRows = db
     .prepare(
-      `SELECT r.item_id, r.quantity, ii.unit_price, i.purchase_price, i.name, c.name AS category_name
+      `SELECT r.item_id, r.quantity, r.amount_minor, r.returned_cogs_minor,
+              i.name, c.name AS category_name
        FROM returns r
-       JOIN invoice_items ii ON ii.invoice_id = r.original_invoice_id AND ii.item_id = r.item_id
        JOIN items i ON i.id = r.item_id
        JOIN categories c ON c.id = i.category_id
-       WHERE date(r.created_at) >= ? AND date(r.created_at) <= ?`
+       WHERE r.created_at >= ? AND r.created_at < ?`
     )
-    .all(from, to) as {
+    .all(startUtc, endUtcExclusive) as {
     item_id: number
     quantity: number
-    unit_price: number
-    purchase_price: number
+    amount_minor: number
+    returned_cogs_minor: number | null
     name: string
     category_name: string
   }[]
 
   // تجميع بالذاكرة (لا GROUP BY) لأن المصدرين استعلامان منفصلان بفلترتين مختلفتين
   // (تاريخ الفاتورة مقابل تاريخ المرتجع) ولازم يندمجا على نفس item_id
-  const byItem = new Map<number, TopBottomProductRow>()
-  function rowFor(source: { item_id: number; name: string; category_name: string }): TopBottomProductRow {
+  type AccumulatedProduct = Omit<TopBottomProductRow, 'revenue' | 'profit'> & {
+    revenueMinor: number
+    profitMinor: number
+  }
+  const byItem = new Map<number, AccumulatedProduct>()
+  function rowFor(source: { item_id: number; name: string; category_name: string }): AccumulatedProduct {
     let row = byItem.get(source.item_id)
     if (!row) {
       row = {
@@ -455,8 +527,8 @@ export function computeTopBottomProductsReport(
         name: source.name,
         category_name: source.category_name,
         quantitySold: 0,
-        revenue: 0,
-        profit: 0
+        revenueMinor: 0,
+        profitMinor: 0
       }
       byItem.set(source.item_id, row)
     }
@@ -466,18 +538,22 @@ export function computeTopBottomProductsReport(
   for (const line of lineRows) {
     const row = rowFor(line)
     row.quantitySold += line.quantity
-    row.revenue += line.line_total
-    row.profit += line.line_total - line.purchase_price * line.quantity
+    row.revenueMinor += line.net_line_revenue_minor
+    row.profitMinor += line.net_line_revenue_minor - (line.historical_cogs_minor ?? 0)
   }
   for (const r of returnRows) {
     const row = rowFor(r)
     row.quantitySold -= r.quantity
-    row.revenue -= r.unit_price * r.quantity
-    row.profit -= (r.unit_price - r.purchase_price) * r.quantity
+    row.revenueMinor -= r.amount_minor
+    row.profitMinor -= r.amount_minor - (r.returned_cogs_minor ?? 0)
   }
 
-  const sorted = [...byItem.values()]
-    .map((row) => ({ ...row, revenue: roundMoney(row.revenue), profit: roundMoney(row.profit) }))
+  const sorted: TopBottomProductRow[] = [...byItem.values()]
+    .map(({ revenueMinor, profitMinor, ...row }) => ({
+      ...row,
+      revenue: fromMinor(revenueMinor),
+      profit: fromMinor(profitMinor)
+    }))
     .sort(
       (a, b) =>
         b.quantitySold - a.quantitySold ||
@@ -498,7 +574,7 @@ export function computeTopBottomProductsReport(
 // ثم يمرّره لهاي القنوات بدل ما يفتح dialog حفظ أو يكتب ملف بنفسه. وقنوات قراءة بيانات
 // التقارير الخمسة كلها بنفس الملف: حالة المخزون، الأرباح، المبيعات، الصيانة، وأفضل/أسوأ المنتجات.
 export function registerReportsIpc(db: Database.Database): void {
-  ipcMain.handle('reports:getInventoryStatus', (_event, filters?: InventoryStatusFilters) =>
+  registerProtectedIpc('reports:getInventoryStatus', (_event, filters?: InventoryStatusFilters) =>
     handleIpc<InventoryStatusResult>(() => {
       const conditions: string[] = []
       const params: unknown[] = []
@@ -549,33 +625,55 @@ export function registerReportsIpc(db: Database.Database): void {
     })
   )
 
-  ipcMain.handle('reports:getProfitReport', (_event, from: string, to: string) =>
+  registerProtectedIpc('reports:getProfitReport', (_event, from: string, to: string) =>
     handleIpc<ProfitReportResult>(() => computeProfitReport(db, from, to))
   )
 
-  ipcMain.handle('reports:getSalesReport', (_event, from: string, to: string) =>
+  registerProtectedIpc('reports:getSalesReport', (_event, from: string, to: string) =>
     handleIpc<SalesReportResult>(() => computeSalesReport(db, from, to))
   )
 
-  ipcMain.handle('reports:getMaintenanceReport', (_event, from: string, to: string) =>
+  registerProtectedIpc('reports:getMaintenanceReport', (_event, from: string, to: string) =>
     handleIpc<MaintenanceReportResult>(() => computeMaintenanceReport(db, from, to))
   )
 
-  ipcMain.handle(
+  registerProtectedIpc(
     'reports:getTopBottomProducts',
     (_event, from: string, to: string, limit?: number) =>
       handleIpc<TopBottomProductsResult>(() => computeTopBottomProductsReport(db, from, to, limit))
   )
 
-  ipcMain.handle('reports:exportPdf', (_event, filename: string, htmlContent: string) =>
+  registerProtectedIpc('reports:exportPdf', (_event, filename: string, htmlContent: string) =>
     handleIpc(async () => {
+      if (typeof filename !== 'string' || filename.length < 1 || filename.length > 180) {
+        throw new BusinessError('اسم ملف التقرير غير صالح')
+      }
+      if (typeof htmlContent !== 'string' || htmlContent.length > 5_000_000) {
+        throw new BusinessError('محتوى التقرير أكبر من الحد المسموح')
+      }
       const { canceled, filePath } = await dialog.showSaveDialog({
         defaultPath: filename,
         filters: [{ name: 'PDF', extensions: ['pdf'] }]
       })
       if (canceled || !filePath) return
 
-      const exportWindow = new BrowserWindow({ show: false })
+      // نافذة معزولة تمامًا لتصيير HTML التقرير: بلا preload وبلا أي وصول لـ Node -
+      // محتوى الـ HTML مبني من بيانات محلية (مع escapeHtml على أي نص حر)، لكن هذا
+      // تحصين إضافي (defense in depth) بحيث حتى لو تسرّب أي script مستقبلاً ما بيقدر
+      // يوصل لأي API حساس
+      const exportWindow = new BrowserWindow({
+        show: false,
+        webPreferences: {
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false
+        }
+      })
+      exportWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+      exportWindow.webContents.on('will-navigate', (event) => event.preventDefault())
+      exportWindow.webContents.session.setPermissionRequestHandler(
+        (_webContents, _permission, callback) => callback(false)
+      )
       try {
         await exportWindow.loadURL(
           `data:text/html;charset=utf-8,${encodeURIComponent(htmlContent)}`
@@ -590,8 +688,14 @@ export function registerReportsIpc(db: Database.Database): void {
 
   // الـ renderer هو من يبني ملف الإكسل عبر exceljs (متوفرة بالمتصفح) لأن renderer process
   // ما إله صلاحية كتابة ملفات مباشرة - هاي القناة بس تفتح dialog الحفظ وتكتب البايتات الجاهزة
-  ipcMain.handle('reports:exportExcel', (_event, filename: string, buffer: ArrayBuffer) =>
+  registerProtectedIpc('reports:exportExcel', (_event, filename: string, buffer: ArrayBuffer) =>
     handleIpc(async () => {
+      if (typeof filename !== 'string' || filename.length < 1 || filename.length > 180) {
+        throw new BusinessError('اسم ملف التقرير غير صالح')
+      }
+      if (!(buffer instanceof ArrayBuffer) || buffer.byteLength > 25_000_000) {
+        throw new BusinessError('ملف التقرير أكبر من الحد المسموح')
+      }
       const { canceled, filePath } = await dialog.showSaveDialog({
         defaultPath: filename,
         filters: [{ name: 'Excel', extensions: ['xlsx'] }]

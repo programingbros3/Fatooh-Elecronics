@@ -5,6 +5,12 @@
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 16px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background-color: var(--color-bg);
+  padding: 12px 0;
+  border-bottom: 1px solid var(--color-border);
 }
 
 .maintenance-report__actions {
@@ -17,15 +23,15 @@
   padding: 10px 16px;
   background-color: transparent;
   color: var(--color-accent);
-  border: 1px solid var(--color-accent);
+  border: 1.5px solid var(--color-accent);
   border-radius: var(--radius-sm);
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 800;
 }
 
 .maintenance-report__actions button:hover:not(:disabled) {
   background-color: var(--color-accent);
-  color: var(--color-surface);
+  color: #ffffff;
 }
 
 .maintenance-report__actions button:disabled {
@@ -35,7 +41,7 @@
 .maintenance-report__summary {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 14px;
 }
 
 .maintenance-report__card {
@@ -43,27 +49,37 @@
   min-width: 150px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 14px 16px;
+  gap: 6px;
+  padding: 16px 18px;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
+  border-top: 3px solid transparent;
   border-radius: var(--radius);
   box-shadow: var(--shadow-sm);
 }
 
 .maintenance-report__card-label {
-  font-size: 12px;
+  font-size: 12.5px;
+  font-weight: 700;
   color: var(--color-text-muted);
 }
 
 .maintenance-report__card-value {
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--color-primary);
+  font-size: 24px;
+  font-weight: 800;
+  color: var(--color-text);
+}
+
+.maintenance-report__card--revenue {
+  border-top-color: var(--color-success);
 }
 
 .maintenance-report__card--revenue .maintenance-report__card-value {
   color: var(--color-success);
+}
+
+.maintenance-report__card--failed {
+  border-top-color: var(--color-danger);
 }
 
 .maintenance-report__card--failed .maintenance-report__card-value {
@@ -74,12 +90,12 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin: 16px 0;
+  margin: 18px 0;
 }
 
 .maintenance-report__payment-title {
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 800;
   color: var(--color-text-muted);
 }
 
@@ -90,7 +106,7 @@
   font-size: 14px;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   margin-top: 16px;
 }
 
@@ -99,13 +115,14 @@
   border-collapse: collapse;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   overflow: hidden;
+  box-shadow: var(--shadow-sm);
 }
 
 .maintenance-report__table th,
 .maintenance-report__table td {
-  padding: 12px 16px;
+  padding: 13px 16px;
   text-align: right;
   border-bottom: 1px solid var(--color-border);
   font-size: 14px;
@@ -113,10 +130,12 @@
 }
 
 .maintenance-report__table th {
+  background-color: var(--color-surface-alt);
   color: var(--color-text-muted);
-  font-weight: 700;
+  font-weight: 800;
+  font-size: 12.5px;
 }
 
 .maintenance-report__table tr:hover {
-  background-color: var(--color-bg);
+  background-color: var(--color-surface-alt);
 }

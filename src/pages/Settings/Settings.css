@@ -1,0 +1,423 @@
+.settings-page__title {
+  font-size: 24px;
+  font-weight: 800;
+  color: var(--color-text);
+  margin: 0 0 20px;
+}
+
+.settings-section {
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: 22px;
+  margin-bottom: 18px;
+  box-shadow: var(--shadow-sm);
+}
+
+.settings-section__title {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--color-text);
+  margin: 0 0 16px;
+}
+
+/* ---- بيانات المتجر ---- */
+.shop-settings {
+  display: grid;
+  grid-template-columns: minmax(220px, 2fr) minmax(110px, 0.6fr) minmax(210px, 1.2fr);
+  align-items: end;
+  gap: 14px;
+}
+
+.shop-settings__field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.shop-settings__field input {
+  min-height: 42px;
+  padding: 8px 11px;
+  color: var(--color-text);
+  background: var(--color-surface-alt);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font: inherit;
+}
+
+.shop-settings__field input:focus {
+  border-color: var(--color-accent);
+  outline: 2px solid var(--color-accent-soft);
+}
+
+.shop-settings__field small {
+  min-height: 17px;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.shop-settings__save {
+  grid-column: 1 / -1;
+  justify-self: start;
+  padding: 10px 22px;
+  color: #ffffff;
+  background: var(--color-accent);
+  border: 0;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.shop-settings__save:hover:not(:disabled) {
+  background: var(--color-accent-hover);
+}
+
+.shop-settings__save:disabled {
+  opacity: 0.6;
+}
+
+@media (max-width: 900px) {
+  .shop-settings {
+    grid-template-columns: 1fr;
+  }
+
+  .shop-settings__save {
+    grid-column: auto;
+  }
+}
+
+/* ---- الحساب ---- */
+.settings-account {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.settings-account__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+
+.settings-account__info strong {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--color-text);
+}
+
+.settings-account__actions {
+  display: flex;
+  gap: 10px;
+}
+
+.settings-account__password-btn {
+  background-color: var(--color-accent-soft);
+  color: var(--color-accent-hover);
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 10px 18px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.settings-account__password-btn:hover {
+  background-color: var(--color-accent);
+  color: #ffffff;
+}
+
+.settings-account__logout-btn {
+  background-color: var(--color-danger-soft);
+  color: var(--color-danger);
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 10px 18px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.settings-account__logout-btn:hover {
+  background-color: var(--color-danger);
+  color: #ffffff;
+}
+
+/* ---- النسخ الاحتياطي - نفس لغة التنسيق من BackupModal السابق (بطاقات + جدول) ---- */
+.backup__cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.backup__card {
+  flex: 1;
+  min-width: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px 18px;
+  background-color: var(--color-surface-alt);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.backup__card-label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--color-text-muted);
+}
+
+.backup__card-value {
+  font-size: 19px;
+  font-weight: 800;
+  color: var(--color-text);
+}
+
+.backup__actions {
+  margin-top: 16px;
+}
+
+.backup__run-btn {
+  padding: 10px 26px;
+  background-color: var(--color-accent);
+  color: #ffffff;
+  border: none;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 800;
+  box-shadow: var(--shadow-accent);
+}
+
+.backup__run-btn:hover:not(:disabled) {
+  background-color: var(--color-accent-hover);
+}
+
+.backup__run-btn:disabled {
+  opacity: 0.6;
+}
+
+.backup__hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--color-text-muted);
+  line-height: 1.7;
+}
+
+.backup__error {
+  margin-top: 12px;
+  background-color: var(--color-danger-soft);
+  border: 1px solid var(--color-danger);
+  color: var(--color-danger);
+  font-size: 13px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+}
+
+.backup__section-title {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--color-text);
+  margin: 20px 0 10px;
+}
+
+.backup__state {
+  padding: 32px 0;
+  text-align: center;
+  color: var(--color-text-muted);
+  font-size: 14px;
+  background-color: var(--color-surface-alt);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+/* حاوية قابلة للتمرير أفقيًا حول الجدول - بديل .modal__body السابق (لم يعد هناك مودال)،
+   حتى تبقى رسالة الفشل الطويلة (OneDrive/القرص السحابي) لا تدفع الصفحة كلها للتمرير الأفقي */
+.backup__table-wrap {
+  overflow-x: auto;
+}
+
+/* table-layout: fixed حتى تلتزم الأعمدة بالنسب أدناه بدل ما يفرض أطول نص (رسالة فشل)
+   عرضًا يطلّع تمرير أفقي غير مقصود */
+.backup__table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.backup__table th,
+.backup__table td {
+  padding: 10px 10px;
+  text-align: right;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 13px;
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+.backup__table th:nth-child(1) {
+  width: 34%;
+}
+
+.backup__table th:nth-child(2) {
+  width: 16%;
+}
+
+.backup__table th:nth-child(3) {
+  width: 24%;
+}
+
+.backup__error-row td {
+  padding-top: 0;
+  white-space: normal;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--color-danger);
+}
+
+.backup__row:has(+ .backup__error-row) td {
+  border-bottom: none;
+}
+
+.backup__table th {
+  color: var(--color-text-muted);
+  font-weight: 800;
+  background-color: var(--color-surface-alt);
+}
+
+/* ---- مواقع الحفظ (اختيار مجلد محلي/قرص سحابي) ---- */
+.backup-paths {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.backup-paths__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 13px 16px;
+  background-color: var(--color-surface-alt);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.backup-paths__heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 110px;
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.backup-paths__value {
+  flex: 1;
+  min-width: 160px;
+  font-size: 13px;
+  color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: ltr;
+  text-align: right;
+}
+
+.backup-paths__warning {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--color-danger);
+}
+
+.backup-paths__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.backup-paths__choose-btn {
+  background-color: var(--color-accent-soft);
+  color: var(--color-accent-hover);
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.backup-paths__choose-btn:hover:not(:disabled) {
+  background-color: var(--color-accent);
+  color: #ffffff;
+}
+
+.backup-paths__reset-btn {
+  background-color: transparent;
+  color: var(--color-text-muted);
+  border: 1.5px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.backup-paths__reset-btn:hover:not(:disabled) {
+  background-color: var(--color-surface);
+}
+
+.backup-paths__choose-btn:disabled,
+.backup-paths__reset-btn:disabled {
+  opacity: 0.6;
+}
+
+/* ---- استيراد وتصدير قاعدة البيانات ---- */
+.data-transfer__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.data-transfer__export-btn {
+  padding: 10px 26px;
+  background-color: var(--color-accent);
+  color: #ffffff;
+  border: none;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 800;
+  box-shadow: var(--shadow-accent);
+}
+
+.data-transfer__export-btn:hover:not(:disabled) {
+  background-color: var(--color-accent-hover);
+}
+
+.data-transfer__import-btn {
+  padding: 10px 26px;
+  background-color: var(--color-danger-soft);
+  color: var(--color-danger);
+  border: none;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.data-transfer__import-btn:hover:not(:disabled) {
+  background-color: var(--color-danger);
+  color: #ffffff;
+}
+
+.data-transfer__export-btn:disabled,
+.data-transfer__import-btn:disabled {
+  opacity: 0.6;
+}

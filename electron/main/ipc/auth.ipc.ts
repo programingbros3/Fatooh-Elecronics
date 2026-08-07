@@ -1,7 +1,14 @@
-import { ipcMain } from 'electron'
+import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import bcrypt from 'bcrypt'
 import type Database from 'better-sqlite3'
-import { handleIpc } from './helpers'
+import { handleIpc, BusinessError, registerProtectedIpc } from './helpers'
+import {
+  clearAuthenticatedSession,
+  createAuthenticatedSession,
+  requireAuthenticatedSession,
+  requireTrustedMainFrame
+} from '../auth/session'
+import { recordAuditEvent } from '../domain/audit'
 
 // ⚠️ ملاحظة أمنية - اقرأها قبل أي تعديل على هذا الملف:
 // بتاريخ 2026-07-27 انكشف إن هذا الملف كان بيقارن كلمة السر بثابت مكتوب بالكود
@@ -86,9 +93,22 @@ function equalizeTiming(password: string): void {
   bcrypt.compareSync(password, dummyHash)
 }
 
+// تعدد المستخدمين: شاشة الدخول تبقى بحقل كلمة سر واحد بلا اسم مستخدم (نفس الواجهة
+// بالضبط)، لكن بيّتحقّق مقابل *كل* الحسابات الفعّالة بدل حساب واحد بـ LIMIT 1 - أول
+// تطابق bcrypt بيحدّد هوية الداخل. هيك محل فيه أكتر من موظف كل واحد كلمة سره الخاصة،
+// وconsumers created_by (الفواتير، الصيانة، الجرد اليومي) بيسجّلوا هوية حقيقية بدل ما
+// يكونوا دايمًا المستخدم رقم 1. لا شاشة إدارة حسابات بالواجهة حاليًا (أُزيلت بطلب صريح)،
+// فعمليًا حساب واحد فقط هو الموجود اليوم (المزروع بـ migrate.ts) - لكن منطق التحقق هون
+// يبقى صحيحًا لو أُضيف حساب ثانٍ يدويًا مستقبلاً.
+//
+// بصمة توقيت: كلمة سر خاطئة بتاخد وقت يتناسب مع عدد الحسابات الفعّالة (بدل حساب واحد
+// ثابت). هاد مش تسريب جديد فعليًا: عدد الحسابات الفعّالة مش سرّ، وكل محاولة خاطئة -
+// بغضّ النظر عن كلمة السر المُدخلة - بتفحص نفس عدد الحسابات بنفس الطريقة، فما في فرق
+// زمني بين كلمة سر "قريبة" وأخرى بعيدة.
+//
 // bcrypt.compareSync (مش compare غير المتزامنة) لأن handleIpc بالمشروع كله متزامن،
 // متل better-sqlite3 - تحويله لغير متزامن بيمس كل وحدات المشروع مش هذا الملف بس
-function login(db: Database.Database, password: string): LoginResult {
+function login(db: Database.Database, password: unknown): LoginResult {
   const now = Date.now()
   if (lockedUntil > now) {
     return { success: false, message: lockoutMessage(lockedUntil - now) }
@@ -99,17 +119,17 @@ function login(db: Database.Database, password: string): LoginResult {
     return { success: false, message: INVALID_CREDENTIALS_MESSAGE }
   }
 
-  const row = db
-    .prepare('SELECT * FROM users WHERE is_active = 1 LIMIT 1')
-    .get() as UserRow | undefined
+  const rows = db.prepare('SELECT * FROM users WHERE is_active = 1').all() as UserRow[]
 
-  if (!row) {
+  if (rows.length === 0) {
     equalizeTiming(password)
     registerFailedAttempt()
     return { success: false, message: INVALID_CREDENTIALS_MESSAGE }
   }
 
-  if (!bcrypt.compareSync(password, row.password_hash)) {
+  const matched = rows.find((row) => bcrypt.compareSync(password, row.password_hash))
+
+  if (!matched) {
     registerFailedAttempt()
     return { success: false, message: INVALID_CREDENTIALS_MESSAGE }
   }
@@ -119,13 +139,62 @@ function login(db: Database.Database, password: string): LoginResult {
   // ما بيرجع password_hash للـ renderer إطلاقًا - بس الحقول اللي بتلزم الواجهة
   return {
     success: true,
-    user: { id: row.id, full_name: row.full_name }
+    user: { id: matched.id, full_name: matched.full_name }
   }
+}
+
+const MIN_PASSWORD_LENGTH = 4
+const BCRYPT_ROUNDS = 10
+
+// تغيير كلمة سر الحساب الحالي من شاشة الإعدادات - بلا طلب كلمة السر القديمة (نفس
+// قرار المشروع: لا أدوار/صلاحيات متفاوتة، فمن يصل لهذه الشاشة أصلاً مسجَّل دخول
+// للنظام كله). `id` يأتي من جلسة الـ main process الموثوقة، ولا يُقبل من الـ renderer
+// إطلاقًا - ما في شاشة إدارة حسابات تسمح بتغيير كلمة سر حساب آخر.
+function changePassword(db: Database.Database, id: number, newPassword: string): void {
+  if (typeof newPassword !== 'string' || newPassword.length < MIN_PASSWORD_LENGTH) {
+    throw new BusinessError(`كلمة السر لازم تكون ${MIN_PASSWORD_LENGTH} حروف أو أكثر`)
+  }
+
+  const passwordHash = bcrypt.hashSync(newPassword, BCRYPT_ROUNDS)
+  db.transaction(() => {
+    const result = db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, id)
+    if (result.changes === 0) throw new BusinessError('المستخدم غير موجود')
+    recordAuditEvent(db, {
+      entityType: 'user',
+      entityId: id,
+      action: 'password_changed',
+      // لا الهاش القديم ولا الجديد يدخل سجل التدقيق.
+      after: { passwordChanged: true },
+      actorUserId: id
+    })
+  })()
 }
 
 export function registerAuthIpc(db: Database.Database): void {
   ipcMain.handle(
     'auth:login',
-    (_event, { password }: { password: string }) => handleIpc<LoginResult>(() => login(db, password))
+    (event, payload: unknown) =>
+      handleIpc<LoginResult>(() => {
+        requireTrustedMainFrame(event)
+        clearAuthenticatedSession(event)
+        const password =
+          typeof payload === 'object' && payload !== null
+            ? (payload as { password?: unknown }).password
+            : undefined
+        const result = login(db, password)
+        if (result.success && result.user) createAuthenticatedSession(event, result.user)
+        return result
+      })
+  )
+
+  registerProtectedIpc('auth:logout', (event: IpcMainInvokeEvent) =>
+    handleIpc<void>(() => clearAuthenticatedSession(event))
+  )
+
+  registerProtectedIpc('auth:changePassword', (event: IpcMainInvokeEvent, newPassword: string) =>
+    handleIpc<void>(() => {
+      const session = requireAuthenticatedSession(event)
+      changePassword(db, session.userId, newPassword)
+    })
   )
 }

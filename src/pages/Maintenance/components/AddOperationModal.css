@@ -20,7 +20,7 @@
 .add-operation__field input,
 .add-operation__field textarea {
   padding: 9px 12px;
-  border: 1px solid var(--color-border);
+  border: 1.5px solid var(--color-input-border);
   border-radius: var(--radius-sm);
   background-color: var(--color-surface);
   color: var(--color-text);
@@ -38,7 +38,7 @@
   flex-direction: column;
   gap: 8px;
   margin-top: 4px;
-  padding: 10px 12px;
+  padding: 12px 14px;
   background-color: var(--color-surface-alt);
   border-radius: var(--radius-sm);
 }
@@ -78,7 +78,7 @@
 .add-operation__item-qty input {
   width: 90px;
   padding: 6px 10px;
-  border: 1px solid var(--color-border);
+  border: 1.5px solid var(--color-input-border);
   border-radius: var(--radius-sm);
   background-color: var(--color-surface);
   color: var(--color-text);
@@ -86,7 +86,7 @@
 }
 
 .add-operation__submit-error {
-  background-color: color-mix(in srgb, var(--color-danger) 8%, transparent);
+  background-color: var(--color-danger-soft);
   border: 1px solid var(--color-danger);
   color: var(--color-danger);
   font-size: 13px;
@@ -105,9 +105,10 @@
   padding: 10px 20px;
   background-color: transparent;
   color: var(--color-text-muted);
-  border: 1px solid var(--color-border);
+  border: 1.5px solid var(--color-border);
   border-radius: var(--radius-sm);
   font-size: 14px;
+  font-weight: 700;
 }
 
 .add-operation__cancel:hover:not(:disabled) {
@@ -115,13 +116,14 @@
 }
 
 .add-operation__submit {
-  padding: 10px 24px;
+  padding: 10px 26px;
   background-color: var(--color-accent);
-  color: var(--color-surface);
+  color: #ffffff;
   border: none;
   border-radius: var(--radius-sm);
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 800;
+  box-shadow: var(--shadow-accent);
 }
 
 .add-operation__submit:hover:not(:disabled) {

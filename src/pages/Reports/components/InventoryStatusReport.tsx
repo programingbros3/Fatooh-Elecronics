@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import DateRangeFilter, { type DateRange } from '../../../components/shared/DateRangeFilter'
+import { usePersistedState } from '../../../hooks/usePersistedState'
 import Badge, { type BadgeVariant } from '../../../components/shared/Badge'
 import StatusFilterSelect from '../../../components/shared/StatusFilterSelect'
 import type { Category, ItemStatus } from '../../../types/inventory'
@@ -14,6 +15,8 @@ import { getItemStatus } from '../../../utils/inventory'
 import { formatCurrency, formatDate, formatQuantity } from '../../../utils/format'
 import { exportToExcel, exportToPdf } from '../../../utils/export'
 import { useHoldToReveal } from '../../../hooks/useHoldToReveal'
+import { canExportLoadedResult, useLatestRequest } from '../../../hooks/useLatestRequest'
+import { useAuth } from '../../../context/AuthContext'
 import './InventoryStatusReport.css'
 
 const STATUS_LABEL: Record<ItemStatus, string> = {
@@ -32,11 +35,13 @@ const STATUS_OPTIONS = (Object.keys(STATUS_LABEL) as ItemStatus[]).map((status) 
   value: status,
   label: STATUS_LABEL[status]
 }))
+const SNAPSHOT_NOTE =
+  'هذا تقرير لقطة للمخزون الحالي، وليس مخزونًا تاريخيًا عند نهاية الفترة. الفترة تفلتر تاريخ آخر استلام فقط؛ الكميات والقيمة هي الحالية وقت تشغيل التقرير.'
 
 // خانة سعر مخفية خلف "••••" - نفس مكوّن PriceCell بـ Inventory.tsx بالضبط (نسخة محلية
 // عمداً، بنفس منطق تكرار STATUS_LABEL/STATUS_VARIANT بين Inventory.tsx وNewSale.tsx)
-function PriceCell({ amount }: { amount: number }): JSX.Element {
-  const { isRevealed, onMouseDown, onMouseUp, onMouseLeave } = useHoldToReveal()
+function PriceCell({ amount }: { amount: number }): React.JSX.Element {
+  const { isRevealed, onMouseDown, onMouseUp, onMouseLeave, onToggle, onKeyDown } = useHoldToReveal()
 
   return (
     <span
@@ -44,6 +49,11 @@ function PriceCell({ amount }: { amount: number }): JSX.Element {
       onMouseDown={onMouseDown}
       onMouseUp={onMouseUp}
       onMouseLeave={onMouseLeave}
+      role="button"
+      tabIndex={0}
+      aria-label={isRevealed ? 'إخفاء السعر' : 'إظهار السعر'}
+      onClick={onToggle}
+      onKeyDown={onKeyDown}
     >
       {isRevealed ? formatCurrency(amount) : '••••'}
     </span>
@@ -51,7 +61,12 @@ function PriceCell({ amount }: { amount: number }): JSX.Element {
 }
 
 function escapeHtml(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
 }
 
 // تقرير حالة المخزون - "لقطة حالية" (snapshot) لا سجل تاريخي: ما في جدول يسجل الكمية
@@ -59,15 +74,36 @@ function escapeHtml(value: string): string {
 // مطبَّق على last_received_at بس (أي "الأصناف المستلمة بهالفترة") - قرار واعٍ لسد الفجوة
 // بين قاعدة "كل التقارير تستخدم فلتر الفترة" وعدم وجود بيانات كمية تاريخية فعلية.
 // راجع "Inventory Status Report" بـ project summery.md لتفاصيل القرار.
-export default function InventoryStatusReport(): JSX.Element {
+interface InventoryStatusReportProps {
+  tabs: ReactNode
+}
+
+export default function InventoryStatusReport({ tabs }: InventoryStatusReportProps): React.JSX.Element {
   const { showError } = useToast()
+  const { user } = useAuth()
   const [range, setRange] = useState<DateRange | null>(null)
   const [categories, setCategories] = useState<Category[]>([])
-  const [categoryFilter, setCategoryFilter] = useState<number | 'all'>('all')
-  const [statusFilter, setStatusFilter] = useState<ItemStatus | 'all'>('all')
-  const [items, setItems] = useState<InventoryStatusItem[]>([])
-  const [summary, setSummary] = useState<InventoryStatusSummary | null>(null)
-  const [loading, setLoading] = useState(false)
+  const [categoryFilter, setCategoryFilter] = usePersistedState<number | 'all'>(
+    'reports:inventoryStatus:categoryFilter',
+    'all',
+    {
+      namespace: `user:${user?.id ?? 'anonymous'}`,
+      version: 1,
+      validate: (value): value is number | 'all' =>
+        value === 'all' || (typeof value === 'number' && Number.isSafeInteger(value) && value > 0)
+    }
+  )
+  const [statusFilter, setStatusFilter] = usePersistedState<ItemStatus | 'all'>(
+    'reports:inventoryStatus:statusFilter',
+    'all',
+    {
+      namespace: `user:${user?.id ?? 'anonymous'}`,
+      version: 1,
+      validate: (value): value is ItemStatus | 'all' =>
+        value === 'all' ||
+        (typeof value === 'string' && Object.hasOwn(STATUS_LABEL, value))
+    }
+  )
   const [exporting, setExporting] = useState(false)
 
   useEffect(() => {
@@ -77,35 +113,29 @@ export default function InventoryStatusReport(): JSX.Element {
       .catch((err) => showError(err instanceof Error ? err.message : 'تعذّر تحميل الفئات'))
   }, [showError])
 
-  useEffect(() => {
-    if (!range) return
-    let cancelled = false
-    setLoading(true)
-
-    const filters: InventoryStatusFilters = { from: range.from, to: range.to }
-    if (categoryFilter !== 'all') filters.categoryId = categoryFilter
-    if (statusFilter !== 'all') filters.status = statusFilter
-
-    window.api.reports
-      .getInventoryStatus(filters)
-      .then((result) => {
-        if (cancelled) return
-        const data = unwrapOrThrow(result)
-        setItems(data.items)
-        setSummary(data.summary)
-      })
-      .catch((err) => {
-        if (cancelled) return
-        showError(err instanceof Error ? err.message : 'تعذّر تحميل تقرير حالة المخزون')
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [range, categoryFilter, statusFilter, showError])
+  const query = range ? { ...range, categoryFilter, statusFilter } : null
+  const queryKey = query
+    ? `${query.from}|${query.to}|${query.categoryFilter}|${query.statusFilter}`
+    : null
+  const {
+    data: report,
+    error: loadError,
+    loading,
+    loadedQuery,
+    retry
+  } = useLatestRequest(
+    queryKey,
+    query,
+    async (loaded) => {
+      const filters: InventoryStatusFilters = { from: loaded.from, to: loaded.to }
+      if (loaded.categoryFilter !== 'all') filters.categoryId = loaded.categoryFilter
+      if (loaded.statusFilter !== 'all') filters.status = loaded.statusFilter
+      return unwrapOrThrow(await window.api.reports.getInventoryStatus(filters))
+    },
+    'تعذّر تحميل تقرير حالة المخزون'
+  )
+  const items: InventoryStatusItem[] = report?.items ?? []
+  const summary: InventoryStatusSummary | null = report?.summary ?? null
 
   function exportRows(): (string | number)[][] {
     return items.map((item) => [
@@ -134,12 +164,16 @@ export default function InventoryStatusReport(): JSX.Element {
   ]
 
   async function handleExportExcel(): Promise<void> {
-    if (!range) return
+    if (!loadedQuery || !report || loadError) return
     setExporting(true)
     try {
-      await exportToExcel(`تقرير-حالة-المخزون_${range.from}_الى_${range.to}.xlsx`, [
-        { name: 'حالة المخزون', headers: EXPORT_HEADERS, rows: exportRows() }
-      ])
+      await exportToExcel(
+        `لقطة-المخزون-الحالية_${loadedQuery.from}_الى_${loadedQuery.to}.xlsx`,
+        [
+          { name: 'ملاحظات', headers: ['توضيح'], rows: [[SNAPSHOT_NOTE]] },
+          { name: 'حالة المخزون', headers: EXPORT_HEADERS, rows: exportRows() }
+        ]
+      )
     } catch (err) {
       showError(err instanceof Error ? err.message : 'تعذّر تصدير الملف')
     } finally {
@@ -148,7 +182,7 @@ export default function InventoryStatusReport(): JSX.Element {
   }
 
   async function handleExportPdf(): Promise<void> {
-    if (!range || !summary) return
+    if (!loadedQuery || !report || !summary || loadError) return
     setExporting(true)
     try {
       const rowsHtml = items
@@ -172,8 +206,9 @@ export default function InventoryStatusReport(): JSX.Element {
         <html dir="rtl" lang="ar">
         <head><meta charset="utf-8" /></head>
         <body style="font-family: sans-serif; padding: 24px; color: #1e293b;">
-          <h1 style="font-size: 20px; margin-bottom: 4px;">تقرير حالة المخزون</h1>
-          <p style="color: #64748b;">الفترة: ${formatDate(range.from, 'long')} - ${formatDate(range.to, 'long')}</p>
+          <h1 style="font-size: 20px; margin-bottom: 4px;">لقطة المخزون الحالية</h1>
+          <p style="color: #64748b;">الفترة: ${formatDate(loadedQuery.from, 'long')} - ${formatDate(loadedQuery.to, 'long')}</p>
+          <p style="color: #64748b; font-size: 12px;">${SNAPSHOT_NOTE}</p>
           <p>
             عدد الأصناف: ${summary.totalItems} &nbsp;·&nbsp;
             متوفر: ${summary.availableCount} &nbsp;·&nbsp;
@@ -191,7 +226,10 @@ export default function InventoryStatusReport(): JSX.Element {
         </html>
       `
 
-      await exportToPdf(`تقرير-حالة-المخزون_${range.from}_الى_${range.to}.pdf`, html)
+      await exportToPdf(
+        `لقطة-المخزون-الحالية_${loadedQuery.from}_الى_${loadedQuery.to}.pdf`,
+        html
+      )
     } catch (err) {
       showError(err instanceof Error ? err.message : 'تعذّر تصدير الملف')
     } finally {
@@ -199,40 +237,43 @@ export default function InventoryStatusReport(): JSX.Element {
     }
   }
 
-  const exportDisabled = exporting || loading || items.length === 0
+  const exportDisabled =
+    exporting ||
+    items.length === 0 ||
+    !canExportLoadedResult(report, loadedQuery, loading, loadError)
 
   return (
     <div className="inventory-status-report">
       <div className="inventory-status-report__toolbar">
-        <div className="inventory-status-report__filter-group">
-          <DateRangeFilter value={range} onChange={setRange} />
-          <p className="inventory-status-report__hint">
-            الفلتر يعرض الأصناف المستلمة بهالفترة (last_received_at) - الكمية المعروضة دايمًا
-            الكمية الحالية الفعلية، مش كمية تاريخية.
-          </p>
+        <div className="inventory-status-report__filters">
+          <DateRangeFilter
+            value={range}
+            onChange={setRange}
+            storageKey="reports:inventoryStatus:range"
+          />
+
+          <select
+            className="inventory-status-report__select"
+            value={categoryFilter === 'all' ? 'all' : String(categoryFilter)}
+            onChange={(e) =>
+              setCategoryFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))
+            }
+          >
+            <option value="all">كل الفئات</option>
+            {categories.map((category) => (
+              <option key={category.id} value={category.id}>
+                {category.name}
+              </option>
+            ))}
+          </select>
+
+          <StatusFilterSelect
+            value={statusFilter}
+            onChange={setStatusFilter}
+            options={STATUS_OPTIONS}
+            allLabel="كل الحالات"
+          />
         </div>
-
-        <select
-          className="inventory-status-report__select"
-          value={categoryFilter === 'all' ? 'all' : String(categoryFilter)}
-          onChange={(e) =>
-            setCategoryFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))
-          }
-        >
-          <option value="all">كل الفئات</option>
-          {categories.map((category) => (
-            <option key={category.id} value={category.id}>
-              {category.name}
-            </option>
-          ))}
-        </select>
-
-        <StatusFilterSelect
-          value={statusFilter}
-          onChange={setStatusFilter}
-          options={STATUS_OPTIONS}
-          allLabel="كل الحالات"
-        />
 
         <div className="inventory-status-report__actions">
           <button type="button" onClick={handleExportExcel} disabled={exportDisabled}>
@@ -243,6 +284,15 @@ export default function InventoryStatusReport(): JSX.Element {
           </button>
         </div>
       </div>
+
+      {tabs}
+
+      <div
+        id="reports-panel-inventoryStatus"
+        role="tabpanel"
+        aria-labelledby="reports-tab-inventoryStatus"
+      >
+        <p className="inventory-status-report__hint">{SNAPSHOT_NOTE}</p>
 
       {summary && (
         <div className="inventory-status-report__summary">
@@ -271,12 +321,17 @@ export default function InventoryStatusReport(): JSX.Element {
         </div>
       )}
 
-      {loading ? (
-        <div className="inventory-status-report__state">جارٍ التحميل...</div>
-      ) : items.length === 0 ? (
-        <div className="inventory-status-report__state">لا يوجد نتائج</div>
-      ) : (
-        <table className="inventory-status-report__table">
+        {loading ? (
+          <div className="inventory-status-report__state">جارٍ التحميل...</div>
+        ) : loadError ? (
+          <div className="inventory-status-report__state reports__request-error" role="alert">
+            <span>{loadError}</span>
+            <button type="button" onClick={retry}>إعادة المحاولة</button>
+          </div>
+        ) : items.length === 0 ? (
+          <div className="inventory-status-report__state">لا يوجد نتائج</div>
+        ) : (
+          <table className="inventory-status-report__table">
           <thead>
             <tr>
               <th>الباركود</th>
@@ -316,8 +371,9 @@ export default function InventoryStatusReport(): JSX.Element {
               )
             })}
           </tbody>
-        </table>
-      )}
+          </table>
+        )}
+      </div>
     </div>
   )
 }

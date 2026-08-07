@@ -2,10 +2,11 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding: 20px;
+  padding: 22px;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
 }
 
 .new-request__grid {
@@ -34,7 +35,7 @@
 .new-request__field input,
 .new-request__field textarea {
   padding: 9px 12px;
-  border: 1px solid var(--color-border);
+  border: 1.5px solid var(--color-input-border);
   border-radius: var(--radius-sm);
   background-color: var(--color-surface);
   color: var(--color-text);
@@ -54,28 +55,32 @@
 
 .new-request__toggle {
   display: inline-flex;
+  background-color: var(--color-surface-alt);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
+  border-radius: var(--radius-full);
+  padding: 4px;
+  gap: 2px;
   width: fit-content;
 }
 
 .new-request__toggle-btn {
   padding: 8px 18px;
-  background-color: var(--color-surface);
+  background-color: transparent;
   border: none;
+  border-radius: var(--radius-full);
   color: var(--color-text-muted);
   font-size: 13px;
+  font-weight: 700;
 }
 
 .new-request__toggle-btn--active {
   background-color: var(--color-accent);
-  color: var(--color-surface);
-  font-weight: 700;
+  color: #ffffff;
+  box-shadow: var(--shadow-accent);
 }
 
 .new-request__submit-error {
-  background-color: color-mix(in srgb, var(--color-danger) 8%, transparent);
+  background-color: var(--color-danger-soft);
   border: 1px solid var(--color-danger);
   color: var(--color-danger);
   font-size: 13px;
@@ -94,9 +99,10 @@
   padding: 10px 20px;
   background-color: transparent;
   color: var(--color-text-muted);
-  border: 1px solid var(--color-border);
+  border: 1.5px solid var(--color-border);
   border-radius: var(--radius-sm);
   font-size: 14px;
+  font-weight: 700;
 }
 
 .new-request__cancel:hover:not(:disabled) {
@@ -104,13 +110,14 @@
 }
 
 .new-request__submit {
-  padding: 10px 24px;
+  padding: 10px 26px;
   background-color: var(--color-accent);
-  color: var(--color-surface);
+  color: #ffffff;
   border: none;
   border-radius: var(--radius-sm);
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 800;
+  box-shadow: var(--shadow-accent);
 }
 
 .new-request__submit:hover:not(:disabled) {

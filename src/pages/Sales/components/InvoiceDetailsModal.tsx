@@ -5,11 +5,21 @@ import type { PriceType, PaymentMethod } from '../../../types/shared'
 import Modal from '../../../components/shared/Modal'
 import Badge from '../../../components/shared/Badge'
 import ConfirmDialog from '../../../components/shared/ConfirmDialog'
-import { useAuth } from '../../../context/AuthContext'
+import { useToast } from '../../../context/ToastContext'
 import { unwrapOrThrow } from '../../../utils/ipcResult'
 import { formatCurrency, formatDate, formatDateTime, formatQuantity } from '../../../utils/format'
 import { getWarrantyStatus, getWarrantyRemaining } from '../../../utils/warranty'
+import { printHtml } from '../../../utils/print'
 import './InvoiceDetailsModal.css'
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
 
 const PRICE_TYPE_LABEL: Record<PriceType, string> = {
   wholesale: 'جملة',
@@ -35,8 +45,8 @@ export default function InvoiceDetailsModal({
   invoiceId,
   onClose,
   onReturned
-}: InvoiceDetailsModalProps): JSX.Element {
-  const { user } = useAuth()
+}: InvoiceDetailsModalProps): React.JSX.Element {
+  const { showError } = useToast()
   const [details, setDetails] = useState<InvoiceDetails | null>(null)
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -45,6 +55,7 @@ export default function InvoiceDetailsModal({
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [printing, setPrinting] = useState(false)
 
   useEffect(() => {
     if (invoiceId === null) return
@@ -124,7 +135,7 @@ export default function InvoiceDetailsModal({
 
     try {
       const updated = unwrapOrThrow(
-        await window.api.sales.createReturn(invoiceId, returnItems, user?.id)
+        await window.api.sales.createReturn(invoiceId, returnItems)
       )
       setDetails(updated)
       setReturnQuantities({})
@@ -133,6 +144,159 @@ export default function InvoiceDetailsModal({
       setSubmitError(err instanceof Error ? err.message : 'تعذّر تنفيذ الإرجاع')
     } finally {
       setSubmitting(false)
+    }
+  }
+
+  async function handlePrint(): Promise<void> {
+    if (!details) return
+    setPrinting(true)
+    try {
+      const { invoice, items, returns } = details
+      const rowsHtml = items
+        .map(
+          (line) => `
+        <tr>
+          <td>${escapeHtml(line.item_name)}</td>
+          <td>${formatQuantity(line.quantity)}</td>
+          <td>${formatCurrency(line.unit_price)}</td>
+          <td>${PRICE_TYPE_LABEL[line.price_type]}</td>
+          <td>${formatCurrency(line.line_total)}</td>
+          <td>${line.returned_quantity > 0 ? formatQuantity(line.returned_quantity) : '—'}</td>
+        </tr>`
+        )
+        .join('')
+
+      const returnsHtml =
+        returns.length === 0
+          ? ''
+          : `
+          <h2 class="receipt-section-title">المرتجعات</h2>
+          <table class="receipt-table receipt-table--muted">
+            <thead><tr><th>الصنف</th><th>الكمية</th><th>المبلغ</th><th>التاريخ</th></tr></thead>
+            <tbody>
+              ${returns
+                .map(
+                  (r) => `
+                <tr>
+                  <td>${escapeHtml(r.item_name)}</td>
+                  <td>${formatQuantity(r.quantity)}</td>
+                  <td>${formatCurrency(r.amount)}</td>
+                  <td>${formatDateTime(r.created_at)}</td>
+                </tr>`
+                )
+                .join('')}
+            </tbody>
+          </table>`
+
+      const html = `
+        <html dir="rtl" lang="ar">
+        <head>
+          <meta charset="utf-8" />
+          <title>فاتورة-${escapeHtml(invoice.invoice_number)}</title>
+          <style>
+            * { box-sizing: border-box; }
+            body {
+              font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
+              color: #1e293b;
+              padding: 32px;
+              max-width: 720px;
+              margin: 0 auto;
+            }
+            .receipt-header {
+              text-align: center;
+              border-bottom: 3px solid #1e293b;
+              padding-bottom: 16px;
+              margin-bottom: 20px;
+            }
+            .receipt-header h1 { margin: 0 0 6px; font-size: 22px; letter-spacing: 0.5px; }
+            .receipt-header .receipt-number { font-size: 14px; color: #64748b; }
+            .receipt-meta {
+              display: flex;
+              flex-wrap: wrap;
+              gap: 8px 28px;
+              justify-content: center;
+              margin-bottom: 24px;
+              font-size: 13px;
+              color: #475569;
+            }
+            .receipt-meta strong { color: #1e293b; }
+            .receipt-section-title { font-size: 15px; margin: 24px 0 10px; color: #1e293b; }
+            table.receipt-table {
+              width: 100%;
+              border-collapse: collapse;
+              margin-bottom: 8px;
+              font-size: 13px;
+            }
+            table.receipt-table thead th {
+              background: #1e293b;
+              color: #fff;
+              padding: 10px 8px;
+              text-align: right;
+              font-weight: 600;
+            }
+            table.receipt-table tbody td {
+              padding: 9px 8px;
+              border-bottom: 1px solid #e2e8f0;
+            }
+            table.receipt-table tbody tr:nth-child(even) { background: #f8fafc; }
+            table.receipt-table--muted thead th { background: #64748b; }
+            .receipt-totals { margin-inline-start: auto; width: 280px; margin-top: 14px; }
+            .receipt-totals .row {
+              display: flex;
+              justify-content: space-between;
+              padding: 6px 0;
+              font-size: 13px;
+              color: #475569;
+            }
+            .receipt-totals .row--grand {
+              border-top: 2px solid #1e293b;
+              margin-top: 6px;
+              padding-top: 10px;
+              font-size: 17px;
+              font-weight: 700;
+              color: #1e293b;
+            }
+            .receipt-footer {
+              text-align: center;
+              margin-top: 32px;
+              padding-top: 16px;
+              border-top: 1px dashed #cbd5e1;
+              color: #94a3b8;
+              font-size: 12px;
+            }
+          </style>
+        </head>
+        <body>
+          <div class="receipt-header">
+            <h1>فاتورة مبيعات</h1>
+            <div class="receipt-number">رقم الفاتورة: ${escapeHtml(invoice.invoice_number)}</div>
+          </div>
+          <div class="receipt-meta">
+            <span><strong>التاريخ:</strong> ${formatDateTime(invoice.created_at)}</span>
+            <span><strong>نوع السعر:</strong> ${PRICE_TYPE_LABEL[invoice.default_price_type]}</span>
+            <span><strong>طريقة الدفع:</strong> ${PAYMENT_METHOD_LABEL[invoice.payment_method]}</span>
+          </div>
+          <table class="receipt-table">
+            <thead>
+              <tr><th>الصنف</th><th>الكمية</th><th>سعر الوحدة</th><th>نوع السعر</th><th>الإجمالي</th><th>مرتجع</th></tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+          <div class="receipt-totals">
+            <div class="row"><span>الخصم</span><span>${formatCurrency(invoice.discount_amount)}</span></div>
+            <div class="row row--grand"><span>الإجمالي</span><span>${formatCurrency(invoice.total_amount)}</span></div>
+          </div>
+          ${returnsHtml}
+          <div class="receipt-footer">شكراً لتعاملكم معنا</div>
+        </body>
+        </html>
+      `
+
+      await printHtml(html)
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'تعذّر فتح الطباعة')
+    } finally {
+      setPrinting(false)
     }
   }
 
@@ -276,6 +440,14 @@ export default function InvoiceDetailsModal({
             <div className="invoice-details__actions">
               <button type="button" className="invoice-details__close" onClick={onClose}>
                 إغلاق
+              </button>
+              <button
+                type="button"
+                className="invoice-details__print-btn"
+                onClick={handlePrint}
+                disabled={printing}
+              >
+                {printing ? 'جارٍ الطباعة...' : 'طباعة'}
               </button>
               <button
                 type="button"

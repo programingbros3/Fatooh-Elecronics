@@ -8,6 +8,7 @@ release
 *.db-wal
 *.db-shm
 .DS_Store
+*.tsbuildinfo
 
 # مخرجات مؤقتة لسكربت اختبار E2E (تُنتَج عند تشغيله وما بتتحفظ بالمستودع)
 .e2e-tmp/

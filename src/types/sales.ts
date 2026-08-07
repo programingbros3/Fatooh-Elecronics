@@ -26,7 +26,8 @@ export function toWarranty(record: WarrantyRecord): Warranty {
   return {
     durationValue: record.duration_value,
     durationUnit: record.duration_unit,
-    startDate: record.start_date
+    startDate: record.start_date,
+    endDate: record.end_date
   }
 }
 
@@ -87,6 +88,8 @@ export interface InvoiceFilters {
   from?: string // YYYY-MM-DD
   to?: string // YYYY-MM-DD
   search?: string // رقم الفاتورة
+  limit?: number
+  offset?: number
 }
 
 export interface CreateInvoiceItemData {
@@ -102,7 +105,6 @@ export interface CreateInvoiceData {
   payment_method: PaymentMethod
   default_price_type: PriceType
   discount_amount?: number
-  created_by?: number
 }
 
 export interface CreateReturnItemData {

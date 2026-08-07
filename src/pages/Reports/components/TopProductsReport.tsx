@@ -1,10 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import DateRangeFilter, { type DateRange } from '../../../components/shared/DateRangeFilter'
-import type { TopBottomProductRow, TopBottomProductsResult } from '../../../types/reports'
+import { usePersistedState } from '../../../hooks/usePersistedState'
+import type { TopBottomProductRow } from '../../../types/reports'
 import { useToast } from '../../../context/ToastContext'
 import { unwrapOrThrow } from '../../../utils/ipcResult'
 import { formatCurrency, formatDate, formatQuantity } from '../../../utils/format'
 import { exportToExcel, exportToPdf } from '../../../utils/export'
+import { canExportLoadedResult, useLatestRequest } from '../../../hooks/useLatestRequest'
+import { useAuth } from '../../../context/AuthContext'
 import './TopProductsReport.css'
 
 const LIMIT_OPTIONS = [5, 10, 20]
@@ -13,10 +16,19 @@ const DEFAULT_LIMIT = 10
 const TOP_TITLE = 'الأكثر مبيعًا'
 const BOTTOM_TITLE = 'الأقل مبيعًا'
 const QUANTITY_HEADER = 'الكمية المباعة (صافي بعد المرتجعات)'
-const TABLE_HEADERS = ['الصنف', 'الفئة', QUANTITY_HEADER, 'الإيراد', 'الربح']
+const TABLE_HEADERS = ['الصنف', 'الفئة', QUANTITY_HEADER, 'صافي الإيراد', 'ربح البضائع']
+const CALCULATION_NOTE =
+  'الإيراد صافي إيراد السطر بعد توزيع خصم الفاتورة وطرح المرتجعات، والربح يستخدم تكلفة الصنف المثبتة وقت البيع؛ وقد تكون تكلفة البيانات القديمة المرحّلة تقديرية.'
+const OVERLAP_NOTE =
+  'قد يظهر الصنف في القائمتين عندما يكون عدد الأصناف المتحرّكة أقل من مجموع حجمي القائمتين؛ كل قائمة ترتيب مستقل لنفس المجموعة.'
 
 function escapeHtml(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
 }
 
 // تقرير أفضل/أسوأ المنتجات - الترتيب **بالكمية المباعة** (لا بالإيراد)، والإيراد والربح
@@ -24,40 +36,40 @@ function escapeHtml(value: string): string {
 // طرح المرتجعات، والمرتجعات مفلترة بتاريخ صف returns نفسه لا بتاريخ الفاتورة الأصلية -
 // نفس قرار computeProfitReport بالحرف.
 //
-// ⚠️ الربح محسوب بسعر الشراء الحالي لا التاريخي (نفس قيد تقرير الأرباح)، والإيراد قبل خصم
-// الفاتورة - راجع التعليق أعلى computeTopBottomProductsReport بـ reports.ipc.ts وقسم
-// "Top/Bottom Products Report" بالسمري.
-export default function TopProductsReport(): JSX.Element {
+// الإيراد صافي بعد توزيع خصم الفاتورة، والربح يعتمد تكلفة البيع التاريخية. القائمتان قد
+// تتقاطعان عمدًا عندما تكون مجموعة الأصناف المتحرّكة صغيرة.
+interface TopProductsReportProps {
+  tabs: ReactNode
+}
+
+export default function TopProductsReport({ tabs }: TopProductsReportProps): React.JSX.Element {
   const { showError } = useToast()
+  const { user } = useAuth()
   const [range, setRange] = useState<DateRange | null>(null)
-  const [limit, setLimit] = useState(DEFAULT_LIMIT)
-  const [report, setReport] = useState<TopBottomProductsResult | null>(null)
-  const [loading, setLoading] = useState(false)
+  const [limit, setLimit] = usePersistedState('reports:topProducts:limit', DEFAULT_LIMIT, {
+    namespace: `user:${user?.id ?? 'anonymous'}`,
+    version: 1,
+    validate: (value): value is number =>
+      typeof value === 'number' && LIMIT_OPTIONS.includes(value)
+  })
   const [exporting, setExporting] = useState(false)
-
-  useEffect(() => {
-    if (!range) return
-    let cancelled = false
-    setLoading(true)
-
-    window.api.reports
-      .getTopBottomProducts(range.from, range.to, limit)
-      .then((result) => {
-        if (cancelled) return
-        setReport(unwrapOrThrow(result))
-      })
-      .catch((err) => {
-        if (cancelled) return
-        showError(err instanceof Error ? err.message : 'تعذّر تحميل تقرير المنتجات')
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [range, limit, showError])
+  const query = range ? { ...range, limit } : null
+  const queryKey = query ? `${query.from}|${query.to}|${query.limit}` : null
+  const {
+    data: report,
+    error: loadError,
+    loading,
+    loadedQuery,
+    retry
+  } = useLatestRequest(
+    queryKey,
+    query,
+    async (loaded) =>
+      unwrapOrThrow(
+        await window.api.reports.getTopBottomProducts(loaded.from, loaded.to, loaded.limit)
+      ),
+    'تعذّر تحميل تقرير المنتجات'
+  )
 
   function sheetRows(rows: TopBottomProductRow[]): (string | number)[][] {
     // الأرقام تُصدَّر خامًا لا نصوصًا منسَّقة حتى تبقى صالحة للحساب داخل Excel
@@ -71,13 +83,17 @@ export default function TopProductsReport(): JSX.Element {
   }
 
   async function handleExportExcel(): Promise<void> {
-    if (!range || !report) return
+    if (!loadedQuery || !report || loadError) return
     setExporting(true)
     try {
-      await exportToExcel(`تقرير-المنتجات_${range.from}_الى_${range.to}.xlsx`, [
+      await exportToExcel(
+        `تقرير-المنتجات_${loadedQuery.from}_الى_${loadedQuery.to}_${loadedQuery.limit}.xlsx`,
+        [
+        { name: 'ملاحظات', headers: ['توضيح'], rows: [[CALCULATION_NOTE], [OVERLAP_NOTE]] },
         { name: TOP_TITLE, headers: TABLE_HEADERS, rows: sheetRows(report.top) },
         { name: BOTTOM_TITLE, headers: TABLE_HEADERS, rows: sheetRows(report.bottom) }
-      ])
+        ]
+      )
     } catch (err) {
       showError(err instanceof Error ? err.message : 'تعذّر تصدير الملف')
     } finally {
@@ -86,7 +102,7 @@ export default function TopProductsReport(): JSX.Element {
   }
 
   async function handleExportPdf(): Promise<void> {
-    if (!range || !report) return
+    if (!loadedQuery || !report || loadError) return
     setExporting(true)
     try {
       const tableHtml = (title: string, rows: TopBottomProductRow[]): string => `
@@ -117,14 +133,13 @@ export default function TopProductsReport(): JSX.Element {
         <head><meta charset="utf-8" /></head>
         <body style="font-family: sans-serif; padding: 24px; color: #1e293b;">
           <h1 style="font-size: 20px; margin-bottom: 4px;">تقرير أفضل/أسوأ المنتجات</h1>
-          <p style="color: #64748b;">الفترة: ${formatDate(range.from, 'long')} - ${formatDate(range.to, 'long')}</p>
+          <p style="color: #64748b;">الفترة: ${formatDate(loadedQuery.from, 'long')} - ${formatDate(loadedQuery.to, 'long')}</p>
           <p style="color: #64748b;">
             عدد الأصناف المتحرّكة بالفترة: ${report.totalProducts} &nbsp;·&nbsp;
             عدد الأصناف المعروضة بكل قائمة: ${report.limit}
           </p>
           <p style="color: #64748b; font-size: 12px;">
-            الترتيب بالكمية المباعة صافيةً بعد طرح المرتجعات. الإيراد قبل خصم الفاتورة،
-            والربح محسوب بسعر الشراء الحالي لا سعر الشراء وقت البيع.
+            ${CALCULATION_NOTE}<br />${OVERLAP_NOTE}
           </p>
           ${tableHtml(TOP_TITLE, report.top)}
           ${tableHtml(BOTTOM_TITLE, report.bottom)}
@@ -132,7 +147,10 @@ export default function TopProductsReport(): JSX.Element {
         </html>
       `
 
-      await exportToPdf(`تقرير-المنتجات_${range.from}_الى_${range.to}.pdf`, html)
+      await exportToPdf(
+        `تقرير-المنتجات_${loadedQuery.from}_الى_${loadedQuery.to}_${loadedQuery.limit}.pdf`,
+        html
+      )
     } catch (err) {
       showError(err instanceof Error ? err.message : 'تعذّر تصدير الملف')
     } finally {
@@ -140,9 +158,10 @@ export default function TopProductsReport(): JSX.Element {
     }
   }
 
-  const exportDisabled = exporting || loading || !report
+  const exportDisabled =
+    exporting || !canExportLoadedResult(report, loadedQuery, loading, loadError)
 
-  function renderTable(title: string, rows: TopBottomProductRow[]): JSX.Element {
+  function renderTable(title: string, rows: TopBottomProductRow[]): React.JSX.Element {
     return (
       <div className="top-products-report__block">
         <span className="top-products-report__block-title">{title}</span>
@@ -177,19 +196,21 @@ export default function TopProductsReport(): JSX.Element {
   return (
     <div className="top-products-report">
       <div className="top-products-report__toolbar">
-        <DateRangeFilter value={range} onChange={setRange} />
+        <div className="top-products-report__filters">
+          <DateRangeFilter value={range} onChange={setRange} storageKey="reports:topProducts:range" />
 
-        <select
-          className="top-products-report__select"
-          value={limit}
-          onChange={(e) => setLimit(Number(e.target.value))}
-        >
-          {LIMIT_OPTIONS.map((option) => (
-            <option key={option} value={option}>
-              أعلى وأدنى {option} أصناف
-            </option>
-          ))}
-        </select>
+          <select
+            className="top-products-report__select"
+            value={limit}
+            onChange={(e) => setLimit(Number(e.target.value))}
+          >
+            {LIMIT_OPTIONS.map((option) => (
+              <option key={option} value={option}>
+                أعلى وأدنى {option} أصناف
+              </option>
+            ))}
+          </select>
+        </div>
 
         <div className="top-products-report__actions">
           <button type="button" onClick={handleExportExcel} disabled={exportDisabled}>
@@ -201,23 +222,37 @@ export default function TopProductsReport(): JSX.Element {
         </div>
       </div>
 
-      {loading ? (
-        <div className="top-products-report__state">جارٍ التحميل...</div>
-      ) : !report ? (
-        <div className="top-products-report__state">لا يوجد نتائج</div>
-      ) : (
-        <>
+      {tabs}
+
+      <div
+        id="reports-panel-topProducts"
+        role="tabpanel"
+        aria-labelledby="reports-tab-topProducts"
+      >
+        {loading ? (
+          <div className="top-products-report__state">جارٍ التحميل...</div>
+        ) : loadError ? (
+          <div className="top-products-report__state reports__request-error" role="alert">
+            <span>{loadError}</span>
+            <button type="button" onClick={retry}>إعادة المحاولة</button>
+          </div>
+        ) : !report ? (
+          <div className="top-products-report__state">لا يوجد نتائج</div>
+        ) : (
+          <>
           <p className="top-products-report__hint">
             الترتيب بالكمية المباعة صافيةً بعد طرح المرتجعات - الأصناف اللي ما إلها أي حركة
-            بالفترة ما بتظهر إطلاقًا. عدد الأصناف المتحرّكة بالفترة: {report.totalProducts}.
+            بالفترة ما بتظهر إطلاقًا. عدد الأصناف المتحرّكة بالفترة: {report.totalProducts}.{' '}
+            {CALCULATION_NOTE} {OVERLAP_NOTE}
           </p>
 
           <div className="top-products-report__grid">
             {renderTable(TOP_TITLE, report.top)}
             {renderTable(BOTTOM_TITLE, report.bottom)}
           </div>
-        </>
-      )}
+          </>
+        )}
+      </div>
     </div>
   )
 }

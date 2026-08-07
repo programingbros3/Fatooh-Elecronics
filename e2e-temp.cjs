@@ -80,6 +80,24 @@ async function bundle(entry, outfile) {
   return require(path.join(bundleDir, outfile))
 }
 
+async function bundleSource(source, outfile) {
+  await esbuild.build({
+    stdin: {
+      contents: source,
+      resolveDir: repo,
+      sourcefile: 'e2e-ipc-entry.ts',
+      loader: 'ts'
+    },
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    external: ['electron', 'better-sqlite3', 'bcrypt'],
+    plugins: [rawSqlPlugin],
+    outfile: path.join(bundleDir, outfile)
+  })
+  return require(path.join(bundleDir, outfile))
+}
+
 // async IIFE حتى نقدر نستخدم await جوّا الصفحة (مثلاً لاستدعاء window.api مباشرة)
 async function evaluate(win, src) {
   return win.webContents.executeJavaScript(`(async () => { ${src} })()`)
@@ -126,7 +144,11 @@ async function run() {
   db.pragma('foreign_keys = ON')
 
   const { runMigrations } = await bundle('electron/main/db/migrate.ts', 'migrate.bundle.js')
-  const { registerIpcHandlers } = await bundle('electron/main/ipc/index.ts', 'ipc.bundle.js')
+  const { registerIpcHandlers, registerTrustedMainWindow } = await bundleSource(
+    `export { registerIpcHandlers } from './electron/main/ipc/index'
+     export { registerTrustedMainWindow } from './electron/main/auth/session'`,
+    'ipc.bundle.js'
+  )
 
   runMigrations(db)
   check(
@@ -177,7 +199,9 @@ async function run() {
     }
   })
 
-  await win.loadFile(path.join(repo, 'out/renderer/index.html'))
+  const rendererHtmlPath = path.join(repo, 'out/renderer/index.html')
+  registerTrustedMainWindow(win, { productionHtmlPath: rendererHtmlPath })
+  await win.loadFile(rendererHtmlPath)
   await win.webContents.executeJavaScript(HELPERS)
 
   // ================= المرحلة 1: المصادقة =================
@@ -303,6 +327,20 @@ async function run() {
       !!afterLockout.data.user &&
       afterLockout.data.user.full_name === 'مدير النظام',
     JSON.stringify(afterLockout.data)
+  )
+
+  // كل حركة مالية لازم ترتبط بجلسة جرد مفتوحة. نفتح جلسة الاختبار يدويًا قبل
+  // سيناريوهات التسليم والمبيعات، كما يفعل المستخدم من شاشة الجرد في التطبيق.
+  const openedCashSession = await evaluate(win, `
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const date = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+    return await window.api.dailyCash.openDay(date, { opening_cash: 0 });
+  `)
+  check(
+    'جلسة جرد الاختبار فُتحت يدويًا قبل الحركات المالية',
+    openedCashSession.success === true && openedCashSession.data.status === 'open',
+    JSON.stringify(openedCashSession)
   )
 
   // ================= المرحلة 2: موديول الصيانة =================
@@ -578,9 +616,9 @@ async function run() {
   )
 
   // فتح تفاصيل الفاتورة من تبويب "الفواتير" والتحقق من العرض الفعلي بالواجهة
-  await evaluate(win, `window.__e2e.byText('الفواتير').click(); return true;`)
-  await waitFor(win, `document.querySelector('.invoices-list__details')`, 'ظهور الفاتورة بالقائمة')
-  await evaluate(win, `document.querySelector('.invoices-list__details').click(); return true;`)
+  await evaluate(win, `window.__e2e.byText('الفواتير', 'a').click(); return true;`)
+  await waitFor(win, `document.querySelector('.invoices-table__details')`, 'ظهور الفاتورة بالقائمة')
+  await evaluate(win, `document.querySelector('.invoices-table__details').click(); return true;`)
   await waitFor(win, `document.querySelector('.invoice-details__warranty')`, 'كتلة ضمان بند الفاتورة')
 
   const saleWarrantyUi = await evaluate(win, `
@@ -801,15 +839,14 @@ async function run() {
   await waitFor(win, `!document.querySelector('#item-barcode')`, 'إغلاق مودال الباركود المكرر')
 
   // ---- 5) استلام بضاعة ----
-  await evaluate(win, `document.querySelector('.inventory-page__receive-btn').click(); return true;`)
-  await waitFor(win, `document.querySelector('.item-picker__input')`, 'مودال استلام بضاعة')
+  // زر "استلام" صار فعل سطري لكل صنف على حدة (.inventory-table__receive) بدل زر توليبار
+  // عام + ItemPicker للبحث - المودال بيفتح مباشرة على الصنف المطلوب بلا خطوة بحث.
   await evaluate(win, `
-    window.__e2e.setValue(document.querySelector('.item-picker__input'), '${NEW_ITEM_NAME}');
+    const row = window.__e2e.rowWithText('.inventory-table__row', '${NEW_ITEM_NAME}');
+    row.querySelector('.inventory-table__receive').click();
     return true;
   `)
-  await waitFor(win, `document.querySelector('.item-picker__option')`, 'نتائج البحث عن الصنف بمودال الاستلام')
-  await evaluate(win, `document.querySelector('.item-picker__option').click(); return true;`)
-  await waitFor(win, `window.__e2e.hasText('الكمية الحالية: 10')`, 'ظهور الكمية الحالية للصنف المختار')
+  await waitFor(win, `window.__e2e.hasText('الكمية الحالية: 10')`, 'مودال استلام بضاعة على الصنف الصحيح')
 
   await evaluate(win, `
     window.__e2e.setValue(document.querySelector('#received-quantity'), '5');
@@ -1136,15 +1173,15 @@ async function run() {
   )
 
   // ---- 7) إرجاع جزئي لصنف ب (بيع 2، رجّع 1) محسوب بالتناسب مع خصم الفاتورة ----
-  await evaluate(win, `window.__e2e.byText('الفواتير').click(); return true;`)
+  await evaluate(win, `window.__e2e.byText('الفواتير', 'a').click(); return true;`)
   await waitFor(
     win,
-    `window.__e2e.rowWithText('.invoices-list__table tr', '${s5InvoiceRow.invoice_number}')`,
+    `window.__e2e.rowWithText('.invoices-table__table tr', '${s5InvoiceRow.invoice_number}')`,
     'ظهور فاتورة المرحلة 5 بالقائمة'
   )
   await evaluate(win, `
-    const row = window.__e2e.rowWithText('.invoices-list__table tr', '${s5InvoiceRow.invoice_number}');
-    row.querySelector('.invoices-list__details').click();
+    const row = window.__e2e.rowWithText('.invoices-table__table tr', '${s5InvoiceRow.invoice_number}');
+    row.querySelector('.invoices-table__details').click();
     return true;
   `)
   await waitFor(win, `document.querySelector('#return-qty-${s5ItemB.id}')`, 'مودال تفاصيل فاتورة المرحلة 5')

@@ -15,18 +15,21 @@ interface ToastProps {
 }
 
 // عرض قائمة الإشعارات النشطة بزاوية الشاشة - مُدار بالكامل من ToastContext
-export default function Toast({ toasts, onDismiss }: ToastProps): JSX.Element | null {
+export default function Toast({ toasts, onDismiss }: ToastProps): React.JSX.Element | null {
   if (toasts.length === 0) return null
 
   return createPortal(
-    <div className="toast-container">
+    <div className="toast-container" aria-live="polite" aria-atomic="false">
       {toasts.map((toast) => (
         <div
           key={toast.id}
           className={`toast toast--${toast.variant}`}
-          onClick={() => onDismiss(toast.id)}
+          role={toast.variant === 'error' ? 'alert' : 'status'}
         >
-          {toast.message}
+          <span>{toast.message}</span>
+          <button type="button" onClick={() => onDismiss(toast.id)} aria-label="إغلاق الإشعار">
+            ×
+          </button>
         </div>
       ))}
     </div>,

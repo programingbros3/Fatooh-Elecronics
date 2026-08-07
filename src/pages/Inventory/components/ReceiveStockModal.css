@@ -10,8 +10,7 @@
   gap: 6px;
 }
 
-.receive-stock-modal__field label,
-.receive-stock-modal__label-static {
+.receive-stock-modal__field label {
   font-size: 13px;
   font-weight: 700;
   color: var(--color-text);
@@ -19,7 +18,7 @@
 
 .receive-stock-modal__field input {
   padding: 10px 12px;
-  border: 1px solid var(--color-border);
+  border: 1.5px solid var(--color-input-border);
   border-radius: var(--radius-sm);
   font-size: 14px;
   background-color: var(--color-surface);
@@ -41,7 +40,7 @@
 }
 
 .receive-stock-modal__submit-error {
-  background-color: color-mix(in srgb, var(--color-danger) 8%, transparent);
+  background-color: var(--color-danger-soft);
   border: 1px solid var(--color-danger);
   color: var(--color-danger);
   font-size: 13px;
@@ -61,9 +60,10 @@
   padding: 10px 20px;
   background-color: transparent;
   color: var(--color-text-muted);
-  border: 1px solid var(--color-border);
+  border: 1.5px solid var(--color-border);
   border-radius: var(--radius-sm);
   font-size: 14px;
+  font-weight: 700;
 }
 
 .receive-stock-modal__cancel:hover {
@@ -71,13 +71,14 @@
 }
 
 .receive-stock-modal__save {
-  padding: 10px 24px;
+  padding: 10px 26px;
   background-color: var(--color-accent);
-  color: var(--color-surface);
+  color: #ffffff;
   border: none;
   border-radius: var(--radius-sm);
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 800;
+  box-shadow: var(--shadow-accent);
 }
 
 .receive-stock-modal__save:hover:not(:disabled) {

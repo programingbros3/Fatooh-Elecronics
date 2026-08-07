@@ -3,14 +3,11 @@ import type { Category, CreateItemData, Item, UpdateItemData } from '../../../ty
 import Modal from '../../../components/shared/Modal'
 import { unwrapOrThrow } from '../../../utils/ipcResult'
 import { formatDate } from '../../../utils/format'
+import { sortCategories } from '../../../utils/inventory'
 import { useToast } from '../../../context/ToastContext'
 import './ItemFormModal.css'
 
 const NEW_CATEGORY_OPTION = '__new_category__'
-
-function sortCategories(categories: Category[]): Category[] {
-  return [...categories].sort((a, b) => a.name.localeCompare(b.name))
-}
 
 interface ItemFormModalProps {
   isOpen: boolean
@@ -69,7 +66,7 @@ export default function ItemFormModal({
   onClose,
   onSaved,
   onCategoryCreated
-}: ItemFormModalProps): JSX.Element {
+}: ItemFormModalProps): React.JSX.Element {
   const { showSuccess } = useToast()
   const [fields, setFields] = useState<FormFields>(EMPTY_FORM)
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof FormFields, string>>>({})
@@ -268,7 +265,7 @@ export default function ItemFormModal({
     mode === 'edit' && item ? `تعديل الصنف: ${item.name}` : 'إضافة صنف جديد'
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={title}>
+    <Modal isOpen={isOpen} onClose={onClose} title={title} size="lg">
       <form className="item-form-modal" onSubmit={handleSubmit} noValidate>
         <div className="item-form-modal__field">
           <label htmlFor="item-barcode">الباركود</label>

@@ -1,19 +1,24 @@
-import { useEffect, useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import DateRangeFilter, { type DateRange } from '../../../components/shared/DateRangeFilter'
 import Badge from '../../../components/shared/Badge'
 import { STATUS_LABEL, STATUS_VARIANT } from '../../../pages/Maintenance/status'
 import type { MaintenanceStatus } from '../../../types/maintenance'
-import type { MaintenanceReportResult } from '../../../types/reports'
 import { useToast } from '../../../context/ToastContext'
 import { unwrapOrThrow } from '../../../utils/ipcResult'
 import { formatCurrency, formatDate } from '../../../utils/format'
 import { exportToExcel, exportToPdf } from '../../../utils/export'
+import { canExportLoadedResult, useLatestRequest } from '../../../hooks/useLatestRequest'
 import './MaintenanceReport.css'
 
 const STATUS_ORDER = Object.keys(STATUS_LABEL) as MaintenanceStatus[]
 
 function escapeHtml(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
 }
 
 // تقرير الصيانة - منفصل تمامًا عن دخل المبيعات (SalesReport)، رغم إن الاثنين يكتبان
@@ -24,42 +29,34 @@ function escapeHtml(value: string): string {
 // - الإيراد ومتوسط تكلفة الإصلاح وتوزيع كاش/فيزا: بحسب delivered_at (تاريخ التسليم الفعلي)،
 //   لأن الدفعة الحقيقية تصير وقت التسليم لا الاستلام. راجع التعليق أعلى computeMaintenanceReport
 //   بـ reports.ipc.ts وقسم "Maintenance Report" بالسمري لتفاصيل الفرق.
-export default function MaintenanceReport(): JSX.Element {
+interface MaintenanceReportProps {
+  tabs: ReactNode
+}
+
+export default function MaintenanceReport({ tabs }: MaintenanceReportProps): React.JSX.Element {
   const { showError } = useToast()
   const [range, setRange] = useState<DateRange | null>(null)
-  const [report, setReport] = useState<MaintenanceReportResult | null>(null)
-  const [loading, setLoading] = useState(false)
   const [exporting, setExporting] = useState(false)
-
-  useEffect(() => {
-    if (!range) return
-    let cancelled = false
-    setLoading(true)
-
-    window.api.reports
-      .getMaintenanceReport(range.from, range.to)
-      .then((result) => {
-        if (cancelled) return
-        setReport(unwrapOrThrow(result))
-      })
-      .catch((err) => {
-        if (cancelled) return
-        showError(err instanceof Error ? err.message : 'تعذّر تحميل تقرير الصيانة')
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [range, showError])
+  const queryKey = range ? `${range.from}|${range.to}` : null
+  const {
+    data: report,
+    error: loadError,
+    loading,
+    loadedQuery: loadedRange,
+    retry
+  } = useLatestRequest(
+    queryKey,
+    range,
+    async (query) =>
+      unwrapOrThrow(await window.api.reports.getMaintenanceReport(query.from, query.to)),
+    'تعذّر تحميل تقرير الصيانة'
+  )
 
   async function handleExportExcel(): Promise<void> {
-    if (!range || !report) return
+    if (!loadedRange || !report || loadError) return
     setExporting(true)
     try {
-      await exportToExcel(`تقرير-الصيانة_${range.from}_الى_${range.to}.xlsx`, [
+      await exportToExcel(`تقرير-الصيانة_${loadedRange.from}_الى_${loadedRange.to}.xlsx`, [
         {
           name: 'الملخص',
           headers: ['البند', 'القيمة'],
@@ -88,7 +85,7 @@ export default function MaintenanceReport(): JSX.Element {
   }
 
   async function handleExportPdf(): Promise<void> {
-    if (!range || !report) return
+    if (!loadedRange || !report || loadError) return
     setExporting(true)
     try {
       const statusRowsHtml = STATUS_ORDER.map(
@@ -104,7 +101,7 @@ export default function MaintenanceReport(): JSX.Element {
         <head><meta charset="utf-8" /></head>
         <body style="font-family: sans-serif; padding: 24px; color: #1e293b;">
           <h1 style="font-size: 20px; margin-bottom: 4px;">تقرير الصيانة</h1>
-          <p style="color: #64748b;">الفترة: ${formatDate(range.from, 'long')} - ${formatDate(range.to, 'long')}</p>
+          <p style="color: #64748b;">الفترة: ${formatDate(loadedRange.from, 'long')} - ${formatDate(loadedRange.to, 'long')}</p>
           <p>
             عدد الطلبات المستلمة: ${report.receivedCount} &nbsp;·&nbsp;
             عدد الطلبات المُسلَّمة: ${report.deliveredCount} &nbsp;·&nbsp;
@@ -130,7 +127,10 @@ export default function MaintenanceReport(): JSX.Element {
         </html>
       `
 
-      await exportToPdf(`تقرير-الصيانة_${range.from}_الى_${range.to}.pdf`, html)
+      await exportToPdf(
+        `تقرير-الصيانة_${loadedRange.from}_الى_${loadedRange.to}.pdf`,
+        html
+      )
     } catch (err) {
       showError(err instanceof Error ? err.message : 'تعذّر تصدير الملف')
     } finally {
@@ -138,12 +138,13 @@ export default function MaintenanceReport(): JSX.Element {
     }
   }
 
-  const exportDisabled = exporting || loading || !report
+  const exportDisabled =
+    exporting || !canExportLoadedResult(report, loadedRange, loading, loadError)
 
   return (
     <div className="maintenance-report">
       <div className="maintenance-report__toolbar">
-        <DateRangeFilter value={range} onChange={setRange} />
+        <DateRangeFilter value={range} onChange={setRange} storageKey="reports:maintenance:range" />
 
         <div className="maintenance-report__actions">
           <button type="button" onClick={handleExportExcel} disabled={exportDisabled}>
@@ -155,12 +156,24 @@ export default function MaintenanceReport(): JSX.Element {
         </div>
       </div>
 
-      {loading ? (
-        <div className="maintenance-report__state">جارٍ التحميل...</div>
-      ) : !report ? (
-        <div className="maintenance-report__state">لا يوجد نتائج</div>
-      ) : (
-        <>
+      {tabs}
+
+      <div
+        id="reports-panel-maintenance"
+        role="tabpanel"
+        aria-labelledby="reports-tab-maintenance"
+      >
+        {loading ? (
+          <div className="maintenance-report__state">جارٍ التحميل...</div>
+        ) : loadError ? (
+          <div className="maintenance-report__state reports__request-error" role="alert">
+            <span>{loadError}</span>
+            <button type="button" onClick={retry}>إعادة المحاولة</button>
+          </div>
+        ) : !report ? (
+          <div className="maintenance-report__state">لا يوجد نتائج</div>
+        ) : (
+          <>
           <div className="maintenance-report__summary">
             <div className="maintenance-report__card">
               <span className="maintenance-report__card-label">عدد الطلبات المستلمة</span>
@@ -228,8 +241,9 @@ export default function MaintenanceReport(): JSX.Element {
               ))}
             </tbody>
           </table>
-        </>
-      )}
+          </>
+        )}
+      </div>
     </div>
   )
 }

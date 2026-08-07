@@ -22,9 +22,15 @@ export interface DailyCashCount {
   difference_cash: number | null
   difference_visa: number | null
   note: string | null
+  opened_by: number | null
+  opened_at: string | null
   closed_by: number | null
   closed_at: string | null
+  edited_by: number | null
+  edited_at: string | null
 }
+
+export type DailyCashStatus = 'not_opened' | 'open' | 'closed'
 
 // تفصيل حركة اليوم كما هي بجدول transactions - المصدر الوحيد لأرقام "المتوقع"
 export interface DailyCashMovement {
@@ -44,6 +50,9 @@ export interface DailyCashSummary {
   withdrawalsTotal: number
   expectedCash: number
   expectedVisa: number
+  status: DailyCashStatus
+  activeSessionDate: string | null
+  isOpen: boolean
   isClosed: boolean
   count: DailyCashCount | null
 }
@@ -53,10 +62,21 @@ export interface CreateWithdrawalData {
   reason?: string | null
 }
 
+export interface OpenDailyCashData {
+  opening_cash: number
+}
+
 export interface CloseDailyCashData {
   opening_cash: number
   actual_cash: number
   actual_visa: number
   note?: string | null
-  closed_by?: number
+}
+
+export interface UpdateClosedDailyCashData {
+  opening_cash: number
+  actual_cash: number
+  actual_visa: number
+  note?: string | null
+  revision_reason: string
 }
